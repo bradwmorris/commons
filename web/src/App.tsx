@@ -98,7 +98,8 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
   const [loadedTitle, setLoadedTitle] = useState({ id: "", title: "" });
   const [loadedScope, setLoadedScope] = useState("");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<Sort | "due_date">("recent");
+  const defaultSort = section === "tasks" ? "due_date" : "recent";
+  const [sort, setSort] = useState<Sort | "due_date">(defaultSort);
   const [project, setProject] = useState("");
   const [showDone, setShowDone] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -124,7 +125,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
     if (window.location.pathname === "/") navigate("/objects", true);
     return () => window.removeEventListener("popstate", sync);
   }, []);
-  useEffect(() => { setQuery(""); setSort("recent"); setProject(""); setCreateOpen(false); }, [section]);
+  useEffect(() => { setQuery(""); setSort(defaultSort); setProject(""); setCreateOpen(false); }, [section, defaultSort]);
   useEffect(() => {
     let active = true;
     void api.users().then(items => { if (active) { setUsers(items.filter(u => u.active)); setHistoricalUsers(items); } }).catch(cause => { if (active) setError(message(cause)); });
