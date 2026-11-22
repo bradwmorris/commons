@@ -9,7 +9,7 @@ import { StoredText } from "./StoredText";
 import { ResearchDetails, ResearchInputs, initialResearch, researchKinds } from "./Research";
 import { ConnectionId, ObjectId } from "./ObjectIdentity";
 import { AttributionStack, ObjectTypeBadge, TaskStatusBadge, userAttribution } from "./RecordVisuals";
-import { TaskAssignee, TaskIssueLink, TaskReadiness, taskOf } from "./TaskIdentity";
+import { TaskAssignee, TaskIssueLink, TaskReadiness, taskEstimate, taskOf } from "./TaskIdentity";
 import { projectPresentation } from "./taskProject";
 import { groupListByDateField } from "./taskDateGroups";
 import { RecordList } from "./RecordList";
@@ -326,6 +326,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
       <Property label="Status"><TaskStatusBadge status={taskOf(object).status} /></Property>
       <Property label="Assigned to"><TaskAssignee task={taskOf(object)} visuals={visuals} /></Property>
       <Property label="Due">{text(object.fields.due_at) ? <time dateTime={text(object.fields.due_at)}>{new Date(text(object.fields.due_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time> : "Not recorded"}</Property>
+      <Property label="Est. time">{taskEstimate(object) ?? "Not estimated"}</Property>
       <Property label="Priority">{text(object.fields.priority) ? titleCase(text(object.fields.priority)) : "Not set"}</Property>
       <Property label="Project">{text(object.fields.project) || "Not set"}</Property>
       <Property label="Work type">{object.fields.work_kind === "code" ? "Code / repository change" : "General"}</Property>

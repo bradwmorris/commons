@@ -5,6 +5,7 @@
 .task-github-link:hover { background: var(--hover); }
 .task-github-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .task-readiness { display: inline-block; }
+.task-estimate { display: inline-block; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 11px; }
 .task-fields { display: grid; gap: 12px; }
 .task-fields label { display: grid; gap: 5px; }
 

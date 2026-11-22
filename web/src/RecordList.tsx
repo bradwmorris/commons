@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { DescriptionSnippet } from "./DescriptionSnippet";
 import { ObjectId } from "./ObjectIdentity";
 import { AttributionStack, ObjectTypeBadge, TaskStatusBadge } from "./RecordVisuals";
-import { TaskAttribution, TaskIssueLink, TaskProject, TaskReadiness, taskOf } from "./TaskIdentity";
+import { TaskAttribution, TaskEstimate, TaskIssueLink, TaskProject, TaskReadiness, taskOf } from "./TaskIdentity";
 import { formatTaskDueDate, type TaskDateGroup } from "./taskDateGroups";
 import { interceptNavigation, objectPath, sections, type Section } from "./routing";
 import type { ObjectVisual, RecordObject } from "./types";
@@ -22,7 +22,7 @@ export function RecordList({ objects, groups, visuals, section, now, loading, er
       <span className="record-kind">{section === "tasks" && task ? <TaskProject task={task} /> : <ObjectTypeBadge kind={object.kind} compact />}</span>
       <span className="record-id"><ObjectId id={object.id} rowPill /></span>
       <span className="record-main"><span className="record-title"><strong>{object.title}</strong>{task && <TaskStatusBadge status={task.status} />}</span><span className="record-source" />
-        <span className="record-users">{task ? <>{section !== "tasks" && <TaskProject task={task} />}<TaskAttribution task={task} visuals={visuals} /><TaskIssueLink url={task.github_issue_url} /><TaskReadiness task={task} /></> : <AttributionStack users={visuals.get(object.id)?.users ?? (visuals.get(object.metadata.created_by ?? "")?.users ?? []).map(user => ({ ...user, role: "created by" }))} />}</span>
+        <span className="record-users">{task ? <>{section === "tasks" ? <TaskEstimate object={object} /> : <TaskProject task={task} />}<TaskAttribution task={task} visuals={visuals} /><TaskIssueLink url={task.github_issue_url} /><TaskReadiness task={task} /></> : <AttributionStack users={visuals.get(object.id)?.users ?? (visuals.get(object.metadata.created_by ?? "")?.users ?? []).map(user => ({ ...user, role: "created by" }))} />}</span>
       </span><DescriptionSnippet description={object.description} /><time dateTime={groups && task ? task.due_at! : (object.metadata.created_at ?? "")}>{groups && task ? formatTaskDueDate(task.due_at, now) : created}</time>
     </div>;
   };

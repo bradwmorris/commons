@@ -12,6 +12,19 @@ export function taskOf(object: RecordObject): Task {
     work_kind: object.fields.work_kind as Task["work_kind"] };
 }
 
+export function taskEstimate(object: Pick<RecordObject, "body" | "description">): string | undefined {
+  for (const value of [object.body, object.description]) {
+    const estimate = value?.trimStart().match(/^Whole-task effort:[ \t]*([^\r\n]+)/i)?.[1]
+      .split(/\.[ \t]+/, 1)[0].trim().replace(/\.$/, "");
+    if (estimate) return estimate.toLowerCase() === "unknown" ? "Unknown" : estimate;
+  }
+}
+
+export function TaskEstimate({ object }: { object: Pick<RecordObject, "body" | "description"> }) {
+  const estimate = taskEstimate(object);
+  return estimate && estimate !== "Unknown" ? <span className="task-estimate" title={`Estimated time: ${estimate}`}>Est. {estimate}</span> : null;
+}
+
 export function TaskAssignee({ task, visuals }: { task: Pick<Task, "object_id" | "owner_object_id">; visuals: ReadonlyMap<string, ObjectVisual> }) {
   if (!task.owner_object_id) return <span className="task-assignee missing" aria-label="Unassigned">♙</span>;
   const user = visuals.get(task.object_id)?.users.find((u) => u.role === "owner" && u.user_object_id === task.owner_object_id)
