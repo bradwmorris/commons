@@ -16,13 +16,26 @@ export function taskEstimate(object: Pick<RecordObject, "body" | "description">)
   for (const value of [object.body, object.description]) {
     const estimate = value?.trimStart().match(/^Whole-task effort:[ \t]*([^\r\n]+)/i)?.[1]
       .split(/[.,;][ \t]+/, 1)[0].trim().replace(/\.$/, "");
-    if (estimate) return /^unknown\b/i.test(estimate) ? "Unknown" : estimate;
+    if (!estimate) continue;
+    if (/^unknown\b/i.test(estimate)) return "Unknown";
+    const duration = estimate.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)$/i);
+    if (!duration) return undefined;
+    const minutes = Number(duration[1]) * (duration[2].toLowerCase().startsWith("h") ? 60 : 1);
+    if (!Number.isSafeInteger(minutes) || minutes < 1) return undefined;
+    if (minutes % 60 === 0) return minutes === 60 ? "1 Hour" : `${minutes / 60} Hours`;
+    return minutes === 1 ? "1 Min" : `${minutes} Mins`;
   }
 }
 
 export function TaskEstimate({ object }: { object: Pick<RecordObject, "body" | "description"> }) {
   const estimate = taskEstimate(object);
-  return estimate && estimate !== "Unknown" ? <span className="task-estimate" title={`Estimated time: ${estimate}`}>Est. {estimate}</span> : null;
+  if (!estimate || estimate === "Unknown") return null;
+  return <span className="task-estimate" title={`Estimated time: ${estimate}`}>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+      <path d="M9 2h6m4 4 2-2m-9 5v4l3 2" /><circle cx="12" cy="13" r="8" />
+    </svg>
+    {estimate}
+  </span>;
 }
 
 export function TaskAssignee({ task, visuals }: { task: Pick<Task, "object_id" | "owner_object_id">; visuals: ReadonlyMap<string, ObjectVisual> }) {

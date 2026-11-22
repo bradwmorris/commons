@@ -5,7 +5,8 @@
 .task-github-link:hover { background: var(--hover); }
 .task-github-link:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .task-readiness { display: inline-block; }
-.task-estimate { display: inline-block; max-width: 14ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-secondary); font-size: 11px; }
+.task-estimate { display: inline-flex; flex: 0 0 auto; align-items: center; gap: 4px; padding: 3px 6px; border: 1px solid #526889; border-radius: 5px; background: #243550; color: #e1ecff; font-size: 11px; font-weight: 650; line-height: 1.2; white-space: nowrap; }
+.task-estimate svg { width: 12px; height: 12px; }
 .task-fields { display: grid; gap: 12px; }
 .task-fields label { display: grid; gap: 5px; }
 
