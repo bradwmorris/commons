@@ -18,12 +18,11 @@ export function taskEstimate(object: Pick<RecordObject, "body" | "description">)
       .split(/[.,;][ \t]+/, 1)[0].trim().replace(/\.$/, "");
     if (!estimate) continue;
     if (/^unknown\b/i.test(estimate)) return "Unknown";
-    const duration = estimate.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)$/i);
+    const duration = estimate.match(/^(\d+(?:\.\d+)?)\s*(m|min|mins|minute|minutes|h|hr|hrs|hour|hours)\b(?!\s*(?:[-–—+]|to\b|and\b)?\s*\d)/i);
     if (!duration) return undefined;
     const minutes = Number(duration[1]) * (duration[2].toLowerCase().startsWith("h") ? 60 : 1);
     if (!Number.isSafeInteger(minutes) || minutes < 1) return undefined;
-    if (minutes % 60 === 0) return minutes === 60 ? "1 Hour" : `${minutes / 60} Hours`;
-    return minutes === 1 ? "1 Min" : `${minutes} Mins`;
+    return minutes < 45 ? "30 MINS" : `${Math.round(minutes / 60)} HOUR`;
   }
 }
 
