@@ -15,8 +15,8 @@ export function taskOf(object: RecordObject): Task {
 export function taskEstimate(object: Pick<RecordObject, "body" | "description">): string | undefined {
   for (const value of [object.body, object.description]) {
     const estimate = value?.trimStart().match(/^Whole-task effort:[ \t]*([^\r\n]+)/i)?.[1]
-      .split(/\.[ \t]+/, 1)[0].trim().replace(/\.$/, "");
-    if (estimate) return estimate.toLowerCase() === "unknown" ? "Unknown" : estimate;
+      .split(/[.,;][ \t]+/, 1)[0].trim().replace(/\.$/, "");
+    if (estimate) return /^unknown\b/i.test(estimate) ? "Unknown" : estimate;
   }
 }
 
