@@ -247,7 +247,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
   useLayoutEffect(() => {
     if (!loaded || artifactId) return;
     const scroller = page.current!.closest<HTMLElement>(".detail-page")!;
-    const disclosures = () => [...scroller.querySelectorAll("details")];
+    const disclosures = () => [...scroller.querySelectorAll<HTMLDetailsElement>("details:not(.related-traces)")];
     const label = (element: HTMLDetailsElement) => element.querySelector("summary")?.textContent ?? "";
     const previous = readingPositions.get(id);
     if (previous) {
@@ -351,7 +351,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
       {error && <p role="alert">{error}</p>}
     </div></CreateModal>}
     <RelatedGroups object={object} connections={relatedConnections} visuals={detailVisuals} />
-    <FocusedObjectGraph objectId={id} objectTitle={object.title} refreshKey={object.revision + refreshKey} />
+    <FocusedObjectGraph objectId={id} objectTitle={object.title} refreshKey={object.revision + refreshKey} hideTraces />
   </div></div>;
 }
 
@@ -359,7 +359,23 @@ function RecordAttribution({ object, visuals }: { object: Endpoint; visuals: Rea
   return <AttributionStack users={visuals.get(object.id)?.users ?? visuals.get(object.metadata?.created_by ?? "")?.users ?? []} />;
 }
 function RelatedGroups({ object, connections, visuals }: { object: RecordObject; connections: RelatedConnection[]; visuals: ReadonlyMap<string, ObjectVisual> }) {
-  return <Section title={`Connections (${connections.length})`}><div className="connections related-object-list">{connections.map(connection => <RelatedObject key={connection.id} connection={connection} currentId={object.id} visuals={visuals} />)}</div>{!connections.length && <p className="muted">No connections.</p>}</Section>;
+  const otherConnections: RelatedConnection[] = [];
+  const traces: RelatedConnection[] = [];
+  for (const connection of connections) {
+    const endpoint = connection.from_id === object.id ? connection.to_object : connection.from_object;
+    (endpoint.kind === "trace" ? traces : otherConnections).push(connection);
+  }
+  const renderRow = (connection: RelatedConnection) => <RelatedObject key={connection.id} connection={connection} currentId={object.id} visuals={visuals} />;
+  return <>
+    <Section title={`Connections (${otherConnections.length})`}>
+      <div className="connections related-object-list">{otherConnections.map(renderRow)}</div>
+      {!otherConnections.length && <p className="muted">No connections.</p>}
+    </Section>
+    {traces.length > 0 && <details className="detail-section detail-disclosure related-traces">
+      <summary>Traces</summary>
+      <div className="connections related-object-list">{traces.map(renderRow)}</div>
+    </details>}
+  </>;
 }
 
 function RelatedObject({ connection, currentId, visuals }: { connection: RelatedConnection; currentId: string; visuals: ReadonlyMap<string, ObjectVisual> }) {

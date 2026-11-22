@@ -178,7 +178,7 @@ export function ConnectionGraphWorkspace({ refreshKey = 0 }: { refreshKey?: numb
   </section>;
 }
 
-export function FocusedObjectGraph({ objectId, objectTitle, refreshKey = 0, suppliedGraph }: { objectId: string; objectTitle: string; refreshKey?: number; suppliedGraph?: ConnectionGraphSnapshot }) {
+export function FocusedObjectGraph({ objectId, objectTitle, refreshKey = 0, suppliedGraph, hideTraces = false }: { objectId: string; objectTitle: string; refreshKey?: number; suppliedGraph?: ConnectionGraphSnapshot; hideTraces?: boolean }) {
   const [graph, setGraph] = useState<ConnectionGraphSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [hoveredNode, setHoveredNode] = useState<string | null>(null);
@@ -198,13 +198,16 @@ export function FocusedObjectGraph({ objectId, objectTitle, refreshKey = 0, supp
 
   const neighbourhood = useMemo(() => {
     if (!graph) return null;
-    const edges = graph.edges.filter((edge) => edge.source_object_id === objectId || edge.target_object_id === objectId);
+    const nodes = hideTraces ? graph.nodes.filter(node => node.kind !== "trace" && node.kind !== "run") : graph.nodes;
+    const availableIds = new Set(nodes.map(node => node.id));
+    const edges = graph.edges.filter(edge => (edge.source_object_id === objectId || edge.target_object_id === objectId)
+      && availableIds.has(edge.source_object_id) && availableIds.has(edge.target_object_id));
     const ids = new Set([objectId]);
     for (const edge of edges) {
       ids.add(edge.source_object_id);
       ids.add(edge.target_object_id);
     }
-    const layout = layoutConnectionGraph(graph.nodes.filter((node) => ids.has(node.id)), edges);
+    const layout = layoutConnectionGraph(nodes.filter(node => ids.has(node.id)), edges);
     // A focused neighbourhood is a star, not the full organisation graph. Keep
     // small maps compact and labelled instead of shrinking the force layout.
     if (suppliedGraph && layout.nodes.length <= 12) {
@@ -217,13 +220,13 @@ export function FocusedObjectGraph({ objectId, objectTitle, refreshKey = 0, supp
       return { ...layout, nodes: [...positions.values()], edges: layout.edges.map(edge => ({ ...edge, source: positions.get(edge.source.id)!, target: positions.get(edge.target.id)! })) };
     }
     return layout;
-  }, [graph, objectId, suppliedGraph]);
+  }, [graph, objectId, suppliedGraph, hideTraces]);
   const fullGraphPath = connectionsPath(objectId);
   const viewBox = neighbourhood && neighbourhood.nodes.length > 0 ? focusedViewBox(neighbourhood.nodes, zoom) : "0 0 900 600";
 
   return <section className="detail-section focused-object-graph-section" aria-label={`Connection map for ${objectTitle}`}>
     <header><h3>Connection map</h3>{!suppliedGraph && <a className="text-button" href={fullGraphPath} onClick={(event) => interceptNavigation(event, fullGraphPath)}>Open in Connections</a>}</header>
-    {graph && graph.continuation.connections !== null && <p role="status">Showing {graph.connection_count} of {graph.total_connections} direct Connections. Open in Connections to explore more.</p>}
+    {graph && graph.continuation.connections !== null && <p role="status">{hideTraces ? "This map shows a subset of direct Connections." : `Showing ${graph.connection_count} of ${graph.total_connections} direct Connections.`} Open in Connections to explore more.</p>}
     {error ? <div className="focused-graph-state error">{error}</div> : !neighbourhood ? <div className="focused-graph-state">Loading Connection map…</div> : neighbourhood.nodes.length === 0 ? <div className="focused-graph-state">This Object is not present in the active Connection graph.</div> : <div className="focused-object-graph">
       <div className="focused-graph-controls" role="group" aria-label="Focused graph controls"><button type="button" onClick={() => setZoom((value) => clamp(value / 1.25, 0.55, 2.5))} aria-label="Zoom out focused graph">−</button><button type="button" onClick={() => setZoom(1)}>Fit</button><button type="button" onClick={() => setZoom((value) => clamp(value * 1.25, 0.55, 2.5))} aria-label="Zoom in focused graph">+</button></div>
       <svg viewBox={viewBox} role="img" aria-label={`${objectTitle} with ${neighbourhood.nodes.length - 1} related records and ${neighbourhood.edges.length} ${suppliedGraph ? "relationships" : "direct Connections"}`}>
