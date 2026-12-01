@@ -1,6 +1,6 @@
 // Navigation behavior adapted from Centaur Context 91b31f4 (MIT).
 export const sections = {
-  objects: "Objects", connections: "Connections", tasks: "Tasks", users: "Users",
+  objects: "Objects", inbox: "Inbox", connections: "Connections", tasks: "Tasks", users: "Users",
   entities: "Entities", notes: "Notes", publishing: "Publishing", access: "Access",
   sources: "Sources", themes: "Themes", events: "Events",
   threads: "Threads", traces: "Traces", schema: "Schema",

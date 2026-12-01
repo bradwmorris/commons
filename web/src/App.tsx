@@ -12,6 +12,7 @@ import { AttributionStack, ObjectTypeBadge, TaskStatusBadge, userAttribution } f
 import { TaskAssignee, TaskIssueLink, TaskReadiness, taskOf } from "./TaskIdentity";
 import { projectPresentation } from "./taskProject";
 import { groupListByDateField } from "./taskDateGroups";
+import { ObjectReview } from "./ObjectReview";
 import { RecordList } from "./RecordList";
 import { TaskBoard } from "./TaskBoard";
 import { ConnectionGraphWorkspace, FocusedObjectGraph } from "./ConnectionGraph";
@@ -23,7 +24,7 @@ import type { Connection, RelatedConnection, Endpoint, User, Credential, Detail,
 
 const writableKinds = ["task", "note", "entity", "source", "theme", "event"] as const;
 type WritableKind = typeof writableKinds[number];
-const icons: Record<Section, string> = { objects: "◇", connections: "⌁", tasks: "✓", users: "♙", entities: "◎", notes: "▱", sources: "▤", themes: "#", events: "◷", access: "⚿", threads: "☷", traces: "▷", schema: "▦", publishing: "▦" };
+const icons: Record<Section, string> = { objects: "◇", inbox: "⇩", connections: "⌁", tasks: "✓", users: "♙", entities: "◎", notes: "▱", sources: "▤", themes: "#", events: "◷", access: "⚿", threads: "☷", traces: "▷", schema: "▦", publishing: "▦" };
 const issuePattern = "https://github[.]com/[A-Za-z0-9_.\\-]+/[A-Za-z0-9_.\\-]+/issues/[1-9][0-9]*";
 const issueRegex = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*$/;
 const text = (value: unknown) => typeof value === "string" ? value : "";
@@ -110,6 +111,8 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
   const writable = identity.role !== "reader";
   const collection = !id && section !== "access" && section !== "connections" && section !== "threads" && section !== "traces" && section !== "schema" && section !== "publishing";
   const kind = Object.entries(kindSections).find(([, value]) => value === section)?.[0] ?? "";
+  const inbox = section === "inbox";
+  const canChooseKind = section === "objects" || inbox;
   const newKind = writableKinds.includes(kind as WritableKind) ? kind as WritableKind : "note";
   const scope = JSON.stringify([section, query, sort]);
   useEffect(() => {
@@ -143,7 +146,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
           // those aggregate filters. Other collections load one page at a time.
           const page = section === "tasks"
             ? { objects: await api.objects(query, kind, sort === "due_date" ? "recent" : sort, false, controller.signal), total: 0, next_offset: null }
-            : await api.objectPage(query, kind, sort === "due_date" ? "recent" : sort, false, 0, controller.signal);
+            : await api.objectPage(query, kind, sort === "due_date" ? "recent" : sort, false, 0, controller.signal, inbox ? "inbox" : undefined);
           if (!active) return;
           setObjects(page.objects); setParticipants([]); setLoadedScope(scope);
           setCollectionTotal(page.total); setNextPage(page.next_offset); setLoading(false);
@@ -155,7 +158,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
       finally { if (active) setLoading(false); }
     }, 150);
     return () => { active = false; controller.abort(); window.clearTimeout(timer); };
-  }, [collection, query, kind, sort, refreshKey, scope]);
+  }, [collection, section, inbox, query, kind, sort, refreshKey, scope]);
   useEffect(() => { if (refreshState !== "done") return; const timer = window.setTimeout(() => setRefreshState("idle"), 1400); return () => clearTimeout(timer); }, [refreshState]);
   useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 30_000); return () => clearInterval(timer); }, []);
   const displayUsers = useMemo(() => [...new Map([...historicalUsers, ...users].map(user => [user.id, user])).values()], [historicalUsers, users]);
@@ -180,7 +183,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
     if (nextPage === null || loadingMore || !controller || controller.signal.aborted || loadedScope !== scope) return;
     setLoadingMore(true); setError("");
     try {
-      const page = await api.objectPage(query, kind, sort === "due_date" ? "recent" : sort, false, nextPage, controller.signal);
+      const page = await api.objectPage(query, kind, sort === "due_date" ? "recent" : sort, false, nextPage, controller.signal, inbox ? "inbox" : undefined);
       if (controller.signal.aborted) return;
       setObjects(current => [...new Map([...current, ...page.objects].map(object => [object.id, object])).values()]);
       setCollectionTotal(page.total); setNextPage(page.next_offset);
@@ -224,11 +227,11 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
         {!board && <label className="sort-control"><span className="sr-only">Sort {sections[section]}</span><select aria-label={`Sort ${sections[section]}`} value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="recent">Recent</option><option value="connected">Connected</option>{section === "tasks" && <option value="due_date">Due date</option>}</select></label>}
         {section === "tasks" && <button className={`completed-toggle${showDone ? " active" : ""}`} aria-pressed={showDone} aria-label={showDone ? "Hide completed" : "Show completed"} onClick={() => setShowDone(value => !value)}>✓</button>}<span className="collection-count" aria-label={`${count} records`}>{count}</span></>}
       <button className="refresh-button" disabled={refreshState === "refreshing"} onClick={() => { setRefreshState("refreshing"); setRefreshKey(value => value + 1); }} aria-label="Refresh current view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 5.5A5.5 5.5 0 1 0 13 11" /><path d="M13.2 2.5v3.2H10" /></svg><span>{refreshState === "refreshing" ? "Refreshing…" : refreshState === "done" ? "Updated" : refreshState === "error" ? "Retry refresh" : "Refresh"}</span></button>
-      {collection && writable && section !== "users" && <button className="collection-new" onClick={() => setCreateOpen(true)} aria-label={`New ${section === "objects" ? "object" : newKind}`}><span aria-hidden="true">＋</span> New</button>}
+      {collection && writable && section !== "users" && <button className="collection-new" onClick={() => setCreateOpen(true)} aria-label={`New ${canChooseKind ? "object" : newKind}`}><span aria-hidden="true">＋</span> New</button>}
     </header>
     {(error || unavailableView) && <div className="error-banner"><div>{unavailableView && <span role="status">This view is unavailable. Showing the list. </span>}{error && <span role="alert">{error}</span>}</div>{error && <button aria-label="Dismiss error" onClick={() => setError("")}>×</button>}</div>}
     <div className="workspace">{section === "publishing" ? <iframe className="publishing-frame" title="Publishing calendar" src={`${publishingCalendarUrl}/#embed`} /> : section === "schema" ? <SchemaWorkspace id={id} refreshKey={refreshKey} /> : section === "users" ? id ? <UserDetail id={id} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : <UserList users={displayUsers} query={query} sort={sort} /> : section === "threads" || section === "traces" ? <ConversationWorkspace section={section} id={id} identity={identity} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : section === "access" ? <Access identity={identity} users={users} refreshKey={refreshKey} onUsersChanged={() => setRefreshKey(value => value + 1)} /> : section === "connections" ? id ? <ConnectionDetail id={id} refreshKey={refreshKey} visuals={visuals} onLoaded={setLoadedTitle} /> : <ConnectionGraphWorkspace refreshKey={refreshKey} /> : id ? <section className="detail-page" key={`${id}:${artifactId}`}><ObjectDetail id={id} artifactId={artifactId} readingPositions={readingPositions.current} onLoaded={setLoadedTitle} writable={writable} users={users} displayUsers={displayUsers} visuals={visuals} refreshKey={refreshKey} /></section> : board ? <TaskBoard objects={items} visuals={visuals} loading={loading || loadedScope !== scope && !error} loadError={error} writable={writable} showDone={showDone} now={now} changeStatus={changeTaskStatus} reload={() => setRefreshKey(value => value + 1)} /> : <RecordList objects={items} groups={groups} visuals={visuals} section={section} now={now} loading={loading || loadedScope !== scope && !error} error={error} query={query}>{nextPage !== null && loadedScope === scope && <div className="collection-pagination"><span>{items.length} of {collectionTotal} records loaded</span><button className="secondary" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more records"}</button></div>}</RecordList>}</div></section>
-    {createOpen && <NewObject initialKind={newKind} chooseKind={section === "objects"} users={users} identity={identity} onCancel={() => setCreateOpen(false)} onCreated={objectId => { setCreateOpen(false); navigate(objectPath(objectId)); }} />}
+    {createOpen && <NewObject initialKind={newKind} chooseKind={canChooseKind} users={users} identity={identity} onCancel={() => setCreateOpen(false)} onCreated={objectId => { setCreateOpen(false); navigate(objectPath(objectId)); }} />}
   </main>;
 }
 
@@ -289,6 +292,16 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
     });
     chain.current = result.catch(() => {}); return result;
   }
+  function completeReview(object: RecordObject) {
+    const result = chain.current.then(async () => {
+      if (dirty.current.size || latest.current?.object.revision !== object.revision) {
+        throw new Error("Finish editing and review the latest version before marking this Object processed.");
+      }
+      await api.completeReview(object, load);
+    });
+    chain.current = result.catch(() => {});
+    return result;
+  }
   if (!detail) return <Blank error={error} />;
   const object = detail.object;
   const relatedConnections = detail.connections;
@@ -321,6 +334,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
   return <div ref={page} className={`record-page${isTask ? " task-detail" : ""}`}><div className="record-primary"><div className="detail-form">
     {editor("title", `${label} title`, "detail-title-editor", false, true)}
     <div className="detail-object-id"><ObjectId id={id} rowPill /><AttributionStack users={participants.filter(p => p.object_id === id).map(p => userAttribution(p.user, p.role))} limit={participants.length} /></div>
+    <ObjectReview state={object.review_state} writable={editable} onComplete={() => completeReview(object)} />
     {isTask ? <section className="properties-block" aria-label="Task properties"><div className="task-workflow-properties">
       <Property label="Status"><TaskStatusBadge status={taskOf(object).status} /></Property>
       <Property label="Assigned to"><TaskAssignee task={taskOf(object)} visuals={visuals} /></Property>

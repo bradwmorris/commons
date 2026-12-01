@@ -1,15 +1,18 @@
 # Schema and knowledge model
 
-This describes the **schema12 working-tree candidate**, not a deployed or fully
+This describes the **schema 13 working-tree candidate**, not a deployed or fully
 accepted release. The [implementation contract](atomic-schema.md) and installed
 `GET /api/schema` provide exact table/field detail.
 
 ## Objects, evidence and identities
 
-An Object represents one subject or idea. Its nine columns are `id`, `kind`,
-`title`, `description`, `body`, `fields`, `revision`, `metadata`, `provenance`.
+An Object represents one subject or idea. Its columns are `id`, `kind`,
+`title`, `description`, `body`, `fields`, `revision`, `metadata`, `provenance`, `review_state`.
 Metadata holds attribution/times; provenance records lineage and supplied history.
-Neither proves truth.
+Neither proves truth. New Objects start with `review_state=inbox`. An explicit
+review moves the Object to `processed` independently of kind-specific fields
+such as Task status. Schema 13 initializes pre-existing Objects as `processed`
+without changing their revisions.
 
 | Kind | Purpose |
 | --- | --- |

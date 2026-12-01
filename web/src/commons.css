@@ -175,3 +175,12 @@ button:disabled { cursor: not-allowed; }
 .thread-participants a { display: inline-flex; pointer-events: auto; border-radius: 50%; }
 .thread-participants a:focus-visible { outline: 2px solid var(--appearance-accent); outline-offset: 1px; }
 .thread-list-view .record-main { flex-wrap: wrap; }
+
+.object-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0.65rem 0;
+}
+.object-review .form-error { flex-basis: 100%; }

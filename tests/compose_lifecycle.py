@@ -193,7 +193,7 @@ def main():
                 compose(directory, 'up', '-d', '--wait', '--no-build', '--pull', 'never', 'app')
             a, b = login(first), login(second)
             assert a.request('objects')['objects'] == b.request('objects')['objects'] == []
-            assert a.request('health')['schema_version'] == 12
+            assert a.request('health')['schema_version'] == 13
             assert a.request('me')['id'] != b.request('me')['id']
             assert len({v['table'] for v in a.request('schema')['columns']}) == 10
             passed('two empty schema10 installs; independent users/secrets, repeated init preserves secrets')

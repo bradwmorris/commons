@@ -1,11 +1,11 @@
 # Atomic Commons schema
 
-Implementation contract for the schema-10 foundation (issue #31) and schema-11 Thread search extension. Fresh installs
+Implementation contract for the schema-10 foundation (issue #31) and subsequent extensions, including the schema-13 Object Inbox. Fresh installs
 and upgrades end with the same ten application tables. Migration bookkeeping is
 not an application table. Private records and backups never belong in this file.
 
 - `objects`: exactly `id, kind, title, description, body, fields, revision,
-  metadata, provenance`. Kinds: task, note, entity, source, theme, event, thread.
+  metadata, provenance, review_state`. Kinds: task, note, entity, source, theme, event, thread.
   Task `fields.project` replaces parsing a Project line on each read. Migration
   extracts the existing single Project line, preserving the original brief.
   The body contains supporting content, not a second copy in fields.

@@ -277,7 +277,7 @@ def run_checks(agent, admin, reader, sql, report, real_model, lifecycle):
         links = await commons_read.execute({"resource": "connections", "object_id": primary}, c)
         assert links["connections"]
         schema = await commons_read.execute({"resource": "schema"}, c)
-        assert schema["schema_version"] == 12
+        assert schema["schema_version"] == 13
         exact = await commons_read.execute({**corrected_match['read'], 'offset': 2, 'limit': 12}, c)
         assert exact['text'] == corrected_text[2:14] and exact['field'] == 'representation.body'
         create_args={'idempotency_key':str(uuid.uuid4()),'execute':True,'operations':[{

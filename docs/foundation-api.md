@@ -1,6 +1,6 @@
 # Integration API — `commons/0.1`
 
-This reference describes the **schema12 candidate source**, not deployment or full
+This reference describes the **schema 13 candidate source**, not deployment or full
 release acceptance. Use [agent integration](agent-integration.md) for the adopter
 journey, [MCP setup](connect/mcp.md) for packaging, and [the schema contract](atomic-schema.md)
 for physical storage. The three Python tools call this same authenticated API.
@@ -77,7 +77,7 @@ operation or built-in comparison API in this candidate.
 
 Object and Connection lists default to 50, accept `limit` 1–200, nonnegative
 `offset` and `q` at most 2,000 bytes. Object lists accept one of seven `kind`
-values. Threads are omitted unless `kind=thread` is explicit. Current lists exclude
+values. Threads are omitted unless `kind=thread` or a `review_state` filter is explicit. Current lists exclude
 `provenance.historical_only=true` and deleted records; retained historical Objects
 can still be explicitly opened by ID. The legacy `archived=true` query produces no
 current rows; it is not a historical browsing/restore API.
@@ -147,9 +147,9 @@ Validation rolls back and saves no receipt.
 
 ## Writes and validation
 
-An Object has exactly nine columns: `id,kind,title,description,body,fields,revision,
-metadata,provenance`. There are seven kinds: task, note, entity, source, theme,
-event, thread. The first six are writable through apply; Threads use capture.
+Object columns are `id,kind,title,description,body,fields,revision,metadata,provenance,review_state`.
+There are seven kinds: task, note, entity, source, theme, event, thread. Threads
+are created through capture and support the same review operation as other Objects.
 Users, traces, chunks and history are not arbitrary writable Objects.
 
 The entire formatted `title + description + body` uses the pinned local tokenizer
@@ -164,6 +164,7 @@ accepts only the selected kind's keys. Server metadata/attribution is not writab
 | `create_object` | `local_ref,kind,title,description,fields`; optional `body` |
 | `ensure_task` | `local_ref,title,description,fields`; optional `body`; canonical Issue required |
 | `update_object` | `object_id,expected_revision`; optional `title,description,body,fields` |
+| `complete_review` | `object_id,expected_revision`; changes `inbox` to `processed` |
 | `append_artifact` | `object_id,expected_revision,body` |
 | `save_artifact` | `object_id,expected_revision,artifact` |
 | `create_connection` | One typed endpoint each side, required endpoint revisions, `kind,explanation` |
@@ -181,6 +182,26 @@ Batch size is 1–50 operations within the 32 MiB HTTP JSON body limit. A failed
 transaction has no committed partial effects. Revisions advance after parent effects,
 including Artifact writes and Connection changes. Read back before subsequent edits.
 A `local_ref` resolves a returned ID; it is not a Connection endpoint within that batch.
+
+### Object Inbox
+
+Schema 13 initializes Objects present at migration as `processed`. After
+migration, every new Object, including a captured Thread and an ensured Task,
+starts in `inbox`. An edit or a later append to an existing Thread preserves
+its review state.
+
+Use `GET /api/objects?review_state=inbox&limit=20` (with an optional `kind`) to
+select a bounded batch of active pending Objects. Keep the selected IDs and
+revisions as the batch input because new Objects and completed reviews change
+live page membership. `review_state=processed` selects reviewed or migrated
+Objects. Filtered responses echo `review_state`. The `commons_read` tool accepts the same filter for `resource=objects`.
+
+After reviewing, submit `complete_review` through `/api/apply` with the reviewed
+revision and a stable retry key. It requires write access to that Object kind,
+advances its revision, and records an attributed history event. It works without
+content edits. A stale revision or an already processed Object returns a conflict
+for a new request key. Retry a lost response with the original request key and
+body. A failed, inconclusive or unapproved review leaves the Object in the Inbox.
 
 ### Type-specific fields
 

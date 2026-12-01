@@ -1,4 +1,5 @@
 export type ObjectKind = "task" | "thread" | "entity" | "source" | "note" | "theme" | "event";
+export type ReviewState = "inbox" | "processed";
 export type TaskStatus = "backlog" | "todo" | "doing" | "review" | "done" | "blocked";
 export type SourceKind = "article" | "paper" | "podcast_episode" | "video" | "book" | "report" | "document" | "dataset" | "web_page" | "social_post" | "other";
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -6,6 +7,7 @@ export type Fields = Record<string, JsonValue>;
 export interface RecordObject {
   id: string;
   kind: ObjectKind;
+  review_state: ReviewState;
   title: string;
   description: string;
   fields: Fields;

@@ -30,11 +30,103 @@ class AtomicAcceptance(unittest.TestCase):
     def create(self,kind='note',**overrides):
         op={'op':'create_object','local_ref':'new','kind':kind,'title':'Synthetic atomic record','description':'A synthetic note about the atomic schema migration.','body':'Supporting detail.','fields':{'intent':'idea','content_format':'markdown'}}
         op.update(overrides);code,r=self.c.apply([op]);self.assertEqual(code,200,r);return r['local_refs']['new']
+    def test_inbox_completion_scope_revisions_and_replay(self):
+        marker = 'Inboxfixture' + uuid.uuid4().hex
+        oid = self.create(title=marker)
+        queue = 'objects?review_state=inbox&limit=1&q=' + marker
+        code, pending = self.c.call(queue)
+        self.assertEqual(code, 200, pending)
+        self.assertEqual([(row['id'], row['review_state']) for row in pending['objects']], [(oid, 'inbox')])
+        self.assertEqual(self.c.call('objects?review_state=unknown')[0], 422)
+        original = self.c.call('objects/' + oid)[1]['object']
+        op = dict(op='complete_review', object_id=oid, expected_revision=1)
+        self.assertEqual(self.c.apply([op], dry=True)[0], 200)
+        self.assertEqual(self.c.apply([op, dict(op='unsupported')])[0], 422)
+        self.assertEqual(self.c.call(queue)[1]['total'], 1)
+        username = 'inbox-' + uuid.uuid4().hex[:12]
+        code, reader = self.c.call('users', dict(username=username,
+            title='Inbox reader', role='reader', password='synthetic-inbox-reader'))
+        self.assertEqual(code, 200, reader)
+        client = Client(self.c.base)
+        self.assertEqual(client.call('login', dict(username=username, password='synthetic-inbox-reader'))[0], 200)
+        self.assertEqual(client.call(queue)[1]['total'], 1)
+        self.assertEqual(client.apply([op])[0], 403)
+        code, token = self.c.call('tokens', dict(label='Inbox scope fixture', write_kinds=['event']))
+        self.assertEqual(code, 200, token)
+        self.assertEqual(Client(self.c.base, token['token']).apply([op])[0], 403)
+
+        self.assertEqual(self.c.apply([dict(op='update_object', object_id=oid,
+            expected_revision=1, title=marker + ' updated')])[0], 200)
+        self.assertEqual(self.c.apply([op])[0], 409)
+        self.assertEqual(self.c.call(queue)[1]['total'], 1)
+        op['expected_revision'] = 2
+        key = str(uuid.uuid4())
+        code, result = self.c.apply([op], key)
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['changes'], [dict(id=oid, revision=3, review_state='processed')])
+        self.assertEqual(self.c.apply([op], key), (code, result))
+        self.assertEqual(self.c.apply([dict(op, expected_revision=3)])[0], 409)
+        self.assertEqual(self.c.call(queue)[1]['total'], 0)
+        detail = self.c.call('objects/' + oid)[1]
+        self.assertEqual(detail['object']['review_state'], 'processed')
+        for field in ['body', 'description', 'fields', 'provenance']:
+            self.assertEqual(detail['object'][field], original[field])
+        self.assertTrue(any(event['action'] == 'complete_review' for event in detail['history']))
+        self.assertEqual(self.c.call(queue.replace('=inbox', '=processed'))[1]['total'], 1)
+
+    def test_ensure_task_enters_inbox_once(self):
+        _, me = self.c.call('me')
+        operation = dict(op='ensure_task', local_ref='task', title='Inbox task',
+            description='A synthetic task created by the Issue pairing operation.',
+            fields=dict(status='todo', priority='medium', owner_object_id=me['id'],
+                        due_at='2026-12-12T00:00:00Z', work_kind='code',
+                        github_issue_url='https://github.com/synthetic/inbox/issues/' + str(uuid.uuid4().int)))
+        code, result = self.c.apply([operation])
+        self.assertEqual(code, 200, result)
+        oid = result['local_refs']['task']
+        self.assertEqual(self.c.call('objects/' + oid)[1]['object']['review_state'], 'inbox')
+        self.assertEqual(self.c.apply([dict(op='complete_review', object_id=oid,
+            expected_revision=1)])[0], 200)
+        code, result = self.c.apply([operation])
+        self.assertEqual(code, 200, result)
+        self.assertEqual(result['local_refs']['task'], oid)
+        obj = self.c.call('objects/' + oid)[1]['object']
+        self.assertEqual(obj['review_state'], 'processed')
+        self.assertEqual(obj['fields']['status'], 'todo')
+
+    def test_captured_thread_keeps_completed_review_on_later_batches(self):
+        thread = str(uuid.uuid4())
+        marker = 'Inboxthread' + uuid.uuid4().hex
+        item = dict(id=str(uuid.uuid4()), source_item_id='first', position=0,
+                    kind='message', role='human', body='Synthetic first message.')
+        payload = dict(contract_version='commons.capture/1',
+            source=dict(provider='Synthetic', namespace='inbox', thread_id=thread),
+            chat_id=thread, batch_id='first', title=marker, items=[item], runs=[],
+            coverage=dict(status='partial', messages='visible', tools='visible',
+                          attachments='none', history='current', gaps=[]))
+        code, receipt = self.c.call('capture', payload)
+        self.assertEqual(code, 200, receipt)
+        queue = 'objects?review_state=inbox&q=' + marker
+        row = self.c.call(queue)[1]['objects'][0]
+        self.assertEqual((row['id'], row['kind']), (thread, 'thread'))
+        self.assertEqual(self.c.call('objects?q=' + marker)[1]['total'], 0)
+        self.assertEqual(self.c.apply([dict(op='complete_review', object_id=thread,
+            expected_revision=row['revision'])])[0], 200)
+        self.assertEqual(self.c.call('capture', payload), (code, receipt))
+        payload.update(batch_id='second', items=[dict(item, id=str(uuid.uuid4()),
+            source_item_id='second', position=1, body='Synthetic append.')])
+        self.assertEqual(self.c.call('capture', payload)[0], 200)
+        detail = self.c.call('threads/' + thread)[1]
+        self.assertEqual(detail['object']['review_state'], 'processed')
+        self.assertEqual(detail['total'], 2)
+        self.assertEqual(self.c.call(queue)[1]['total'], 0)
+
     def test_ordinary_deletion_scope_retry_history_and_independent_knowledge(self):
         _,me=self.c.call('me')
         survivor=self.create(body='Independent surviving record.')
         for kind,fields in [('note',{}),('task',dict(status='todo',priority='medium',owner_object_id=me['id'],due_at='2026-11-08T12:00:00Z',work_kind='general')),('source',dict(source_kind='document')),('entity',{}),('theme',dict(slug='delete-'+uuid.uuid4().hex)),('event',{})]:
             oid=self.create(kind,fields=fields,body='Syntheticdeletionneedle')
+            self.assertEqual(self.c.call('objects/' + oid)[1]['object']['review_state'], 'inbox')
             code,r=self.c.apply([dict(op='append_artifact',object_id=oid,expected_revision=1,body='Owneddeletionneedle')]);self.assertEqual(code,200,r);aid=r['changes'][0]['artifact_id']
             _,v=self.c.call('objects/'+survivor)
             code,r=self.c.apply([dict(op='create_connection',from_id=oid,to_id=survivor,from_revision=2,to_revision=v['object']['revision'],kind='related_to',explanation='Synthetic removed relationship text.')]);self.assertEqual(code,200,r)
@@ -96,7 +188,8 @@ class AtomicAcceptance(unittest.TestCase):
     def test_schema_and_user_separation(self):
         code,s=self.c.call('schema');self.assertEqual(code,200,s)
         tables={c['table'] for c in s['columns']};self.assertEqual(tables,{'objects','users','credentials','artifacts','changes','connections','request_receipts','traces','trace_items','chunks'})
-        self.assertEqual(len([c for c in s['columns'] if c['table']=='objects']),9)
+        self.assertEqual(s['schema_version'], 13)
+        self.assertEqual(len([c for c in s['columns'] if c['table']=='objects']),10)
         _,u=self.c.call('users');self.assertTrue(u['users']);self.assertNotIn('password_hash',json.dumps(u));self.assertNotIn('avatar_image',json.dumps(u))
         uid=u['users'][0]['id'];self.assertEqual(self.c.call('users/'+uid)[0],200);self.assertEqual(self.c.call('objects/'+uid)[0],404)
     def test_packet_body_partial_updates_and_conflicts(self):

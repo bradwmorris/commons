@@ -22,7 +22,7 @@ def verify(args):
     run_id = uuid.uuid4().hex
     results = ROOT / 'tests/e2e/results' / ('atomic-' + run_id)
     results.mkdir(parents=True)
-    report = {'status': 'failed', 'checks': [], 'cleanup': False, 'schema': 12}
+    report = {'status': 'failed', 'checks': [], 'cleanup': False, 'schema': 13}
     image = args.app_image or 'commons:verify-' + run_id
     def command(argv, env=None):
         subprocess.run(list(map(str, argv)), cwd=ROOT, env=env, check=True)
@@ -74,7 +74,7 @@ def verify(args):
             command([sys.executable, '-B', 'tests/atomic.py'], env)
             command(['uv', 'run', '--locked', 'python', '-B', 'tests/deletion_search_tools.py'], env)
             report['checks'].append('real three-tool deletion/retry and captured conversation window journey')
-            report['checks'].append(str(unittest.TestLoader().loadTestsFromModule(module).countTestCases()) + ' authenticated schema-12 API cases under commons_app role')
+            report['checks'].append(str(unittest.TestLoader().loadTestsFromModule(module).countTestCases()) + ' authenticated API cases under commons_app role')
             container = compose('ps', '-q', 'db').decode().strip()
             state = dict(origin=origin, password=password, container=container, database_url='synthetic/commons', postgres_user='postgres')
             state_path = Path(directory) / 'fixture.json'; state_path.write_text(json.dumps(state))
@@ -85,7 +85,7 @@ def verify(args):
             code, result = client.apply([dict(op='create_object',local_ref='task',kind='task',title='Synthetic task',description='A task for testing the compact task editor.',body='Supporting task detail.',fields=dict(status='todo',priority='high',owner_object_id=me['id'],due_at='2026-11-03T12:00:00Z',work_kind='general'))])
             assert code == 200, result
             command(['node', 'tests/e2e/atomic-check.mjs'], env)
-            report['checks'].append('nine desktop/narrow Chromium checks plus native Trace journeys')
+            report['checks'].append('desktop/narrow Chromium checks including Object Inbox and native Trace journeys')
             sentinel = result['local_refs']['task']
             before = client.call('objects/' + sentinel)
             # Browser intentionally changed the body, so snapshot after that edit.
