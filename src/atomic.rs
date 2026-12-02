@@ -141,14 +141,21 @@ pub fn field_names(kind: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+pub fn task_due_limit(timezone: chrono_tz::Tz) -> chrono::NaiveDate {
+    chrono::Utc::now()
+        .with_timezone(&timezone)
+        .date_naive()
+        .checked_add_months(chrono::Months::new(1))
+        .expect("current date has a following month")
+}
+
 pub async fn validate(
     tx: &mut Tx<'_>,
     kind: &str,
-    title: &str,
-    description: &str,
-    body: &str,
+    [title, description, body]: [&str; 3],
     fields: &Value,
     previous: Option<&Value>,
+    task_schedule_timezone: Option<chrono_tz::Tz>,
 ) -> Result<()> {
     if !KINDS.contains(&kind) || kind == "thread" {
         return Err(invalid("Unsupported writable kind; Threads use capture"));
@@ -311,7 +318,27 @@ pub async fn validate(
                 .as_ref()
                 .is_some_and(|l| l["imported"] == true && l["due_at"].is_null())
             && previous.is_some_and(|old| old["fields"]["due_at"].is_null());
-        if !retained_missing_due {
+        if let Some(timezone) = task_schedule_timezone {
+            let status = text(fields, "status")?;
+            let unchanged_date =
+                previous.is_some_and(|old| old["fields"]["due_at"] == fields["due_at"]);
+            let unchanged_schedule =
+                unchanged_date && previous.is_some_and(|old| old["fields"]["status"] == status);
+            if status == "backlog" {
+                if !fields["due_at"].is_null() && !unchanged_schedule {
+                    return Err(invalid("Backlog Tasks must have no due date"));
+                }
+            } else if !(status == "done" && unchanged_date) && !retained_missing_due {
+                let due = chrono::DateTime::parse_from_rfc3339(text(fields, "due_at")?)
+                    .map_err(|_| invalid("timestamp must be RFC3339"))?;
+                let limit = task_due_limit(timezone);
+                if !unchanged_schedule && due.with_timezone(&timezone).date_naive() > limit {
+                    return Err(invalid(&format!(
+                        "Task due date must be on or before {limit} ({timezone}); use Backlog for later work"
+                    )));
+                }
+            }
+        } else if !retained_missing_due {
             text(fields, "due_at")?;
         }
         if let Some(u) = fields["github_issue_url"].as_str() {
@@ -600,7 +627,15 @@ pub async fn apply(
                         .await?;
                     if let Some(old)=sqlx::query_scalar::<_,Uuid>("SELECT id FROM objects WHERE kind='task' AND lower(fields->>'github_issue_url')=$1 AND COALESCE(provenance->>'historical_only','false')<>'true' AND provenance->>'deleted_at' IS NULL").bind(url).fetch_optional(&mut *tx).await?{refs.insert(local.into(),json!(old));continue;}
                 }
-                validate(&mut tx, kind, title, desc, body, f, None).await?;
+                validate(
+                    &mut tx,
+                    kind,
+                    [title, desc, body],
+                    f,
+                    None,
+                    app.task_schedule_timezone,
+                )
+                .await?;
                 let oid = Uuid::new_v4();
                 sqlx::query("INSERT INTO objects(id,kind,title,description,body,fields,metadata) VALUES($1,$2,$3,$4,$5,$6,jsonb_build_object('created_by',$7::uuid,'updated_by',$7::uuid,'created_at',now(),'updated_at',now()))").bind(oid).bind(kind).bind(title).bind(desc).bind(body).bind(f).bind(a.id).execute(&mut *tx).await?;
                 audit(&mut tx, &a, oid, 1, "create_object").await?;
@@ -623,7 +658,15 @@ pub async fn apply(
                 } else {
                     old["fields"].clone()
                 };
-                validate(&mut tx, &kind, title, desc, body, &fields, Some(&old)).await?;
+                validate(
+                    &mut tx,
+                    &kind,
+                    [title, desc, body],
+                    &fields,
+                    Some(&old),
+                    app.task_schedule_timezone,
+                )
+                .await?;
                 snapshot_before(&mut tx, &a, &old).await?;
                 sqlx::query(
                     "UPDATE objects SET title=$2,description=$3,body=$4,fields=$5 WHERE id=$1",
@@ -790,7 +833,7 @@ pub async fn apply(
                 changes.push(attribution::correct(&mut tx, &a, op).await?);
             }
             "correct_evidence" => {
-                changes.push(records::correct(&mut tx, &a, op).await?);
+                changes.push(records::correct(&mut tx, &a, op, app.task_schedule_timezone).await?);
             }
             _ => {
                 return Err(invalid(
