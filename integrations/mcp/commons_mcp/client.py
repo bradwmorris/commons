@@ -72,8 +72,8 @@ class HttpClient:
     async def check_compatibility(self):
         """Read-only connection gate; never try new-schema writes on legacy APIs."""
         contract = await self.request("GET", "/api/contract")
-        if contract.get("schema_version") not in (10, 11, 12) or contract.get("contract_version") != "commons/0.1":
-            raise CommonsError("incompatible_api", f"Commons MCP {__version__} requires schema10/11/12 and commons/0.1. "
+        if contract.get("schema_version") not in (10, 11, 12, 13) or contract.get("contract_version") != "commons/0.1":
+            raise CommonsError("incompatible_api", f"Commons MCP {__version__} requires schema10/11/12/13 and commons/0.1. "
                                "Configured API is incompatible; no tool operation was run. "
                                "Use the matching reviewed API/package candidate", saved=False)
         return contract

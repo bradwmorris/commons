@@ -789,11 +789,13 @@ input::placeholder, textarea::placeholder { color: var(--appearance-muted, #888b
 .task-date-groups { display: grid; gap: 8px; }
 .task-date-group { min-width: 0; }
 .task-date-group .list-group-head { margin-bottom: 3px; }
-.due-date-record { grid-template-columns: max-content max-content minmax(0,max-content) minmax(100px,1fr) minmax(118px,max-content); }
-.due-date-record time { white-space: nowrap; }
+.task-list-record { grid-template-columns: max-content max-content minmax(0,max-content) minmax(0,1fr) max-content; }
+.task-row-timing { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.task-row-timing time { min-width: 8ch; white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 640px) {
-  .due-date-record { min-height: 58px; grid-template-columns: max-content minmax(0,1fr); }
-  .due-date-record time { display: block; grid-column: 2; grid-row: 2; justify-self: start; text-align: left; font-size: 10px; }
+  .task-list-record { min-height: 58px; grid-template-columns: max-content minmax(0,1fr); row-gap: 0; }
+  .task-row-timing { grid-column: 1 / -1; grid-row: 2; padding-bottom: 4px; }
+  .task-row-timing time { display: block; }
 }
 .connection-graph-workspace { grid-template-rows: minmax(0, 1fr); }
 @media (max-width: 760px) {

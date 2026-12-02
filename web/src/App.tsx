@@ -9,13 +9,15 @@ import { StoredText } from "./StoredText";
 import { ResearchDetails, ResearchInputs, initialResearch, researchKinds } from "./Research";
 import { ConnectionId, ObjectId } from "./ObjectIdentity";
 import { AttributionStack, ObjectTypeBadge, TaskStatusBadge, userAttribution } from "./RecordVisuals";
-import { TaskAssignee, TaskIssueLink, TaskReadiness, taskOf } from "./TaskIdentity";
+import { TaskAssignee, TaskIssueLink, TaskReadiness, taskEstimate, taskOf } from "./TaskIdentity";
 import { projectPresentation } from "./taskProject";
 import { groupListByDateField } from "./taskDateGroups";
+import { ObjectReview } from "./ObjectReview";
 import { RecordList } from "./RecordList";
 import { TaskBoard } from "./TaskBoard";
 import { ConnectionGraphWorkspace, FocusedObjectGraph } from "./ConnectionGraph";
 import { UserDetail, UserList } from "./Users";
+import { OverlayInventory } from "./OverlayInventory";
 import { SchemaWorkspace } from "./Schema";
 import { ConversationWorkspace } from "./Conversations";
 import { kindSections, sections, publishingCalendarUrl, parseRoute, navigate, interceptNavigation, objectPath, connectionPath, type Section } from "./routing";
@@ -23,7 +25,7 @@ import type { Connection, RelatedConnection, Endpoint, User, Credential, Detail,
 
 const writableKinds = ["task", "note", "entity", "source", "theme", "event"] as const;
 type WritableKind = typeof writableKinds[number];
-const icons: Record<Section, string> = { objects: "◇", connections: "⌁", tasks: "✓", users: "♙", entities: "◎", notes: "▱", sources: "▤", themes: "#", events: "◷", access: "⚿", threads: "☷", traces: "▷", schema: "▦", publishing: "▦" };
+const icons: Record<Section, string> = { objects: "◇", inbox: "⇩", connections: "⌁", tasks: "✓", users: "♙", entities: "◎", notes: "▱", sources: "▤", themes: "#", events: "◷", access: "⚿", threads: "☷", traces: "▷", schema: "▦", publishing: "▦", inventory: "≡" };
 const issuePattern = "https://github[.]com/[A-Za-z0-9_.\\-]+/[A-Za-z0-9_.\\-]+/issues/[1-9][0-9]*";
 const issueRegex = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*$/;
 const text = (value: unknown) => typeof value === "string" ? value : "";
@@ -79,7 +81,7 @@ function Login({ branding, error: initialError, onLogin }: { branding: Branding;
 }
 
 function Workspace({ branding, identity, automaticEntry, onLogout }: { branding: Branding; identity: Identity; automaticEntry: boolean; onLogout: () => void }) {
-  const [route, setRoute] = useState(parseRoute);
+  const [route, setRoute] = useState(() => parseRoute(identity.overlay_inventory));
   const { section, id, view, artifactId } = route;
   const board = section === "tasks" && view === "kanban";
   const unavailableView = section === "tasks" && !id && !!view && view !== "kanban";
@@ -98,7 +100,8 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
   const [loadedTitle, setLoadedTitle] = useState({ id: "", title: "" });
   const [loadedScope, setLoadedScope] = useState("");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<Sort | "due_date">("recent");
+  const defaultSort = section === "tasks" ? "due_date" : "recent";
+  const [sort, setSort] = useState<Sort | "due_date">(defaultSort);
   const [project, setProject] = useState("");
   const [showDone, setShowDone] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -108,8 +111,10 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
   const [refreshState, setRefreshState] = useState<"idle" | "refreshing" | "done" | "error">("idle");
   const [now, setNow] = useState(() => new Date());
   const writable = identity.role !== "reader";
-  const collection = !id && section !== "access" && section !== "connections" && section !== "threads" && section !== "traces" && section !== "schema" && section !== "publishing";
+  const collection = !id && section !== "access" && section !== "connections" && section !== "threads" && section !== "traces" && section !== "schema" && section !== "publishing" && section !== "inventory";
   const kind = Object.entries(kindSections).find(([, value]) => value === section)?.[0] ?? "";
+  const inbox = section === "inbox";
+  const canChooseKind = section === "objects" || inbox;
   const newKind = writableKinds.includes(kind as WritableKind) ? kind as WritableKind : "note";
   const scope = JSON.stringify([section, query, sort]);
   useEffect(() => {
@@ -119,12 +124,12 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
     return () => media.removeEventListener("change", resize);
   }, []);
   useEffect(() => {
-    const sync = () => setRoute(parseRoute());
+    const sync = () => setRoute(parseRoute(identity.overlay_inventory));
     window.addEventListener("popstate", sync);
     if (window.location.pathname === "/") navigate("/objects", true);
     return () => window.removeEventListener("popstate", sync);
-  }, []);
-  useEffect(() => { setQuery(""); setSort("recent"); setProject(""); setCreateOpen(false); }, [section]);
+  }, [identity.overlay_inventory]);
+  useEffect(() => { setQuery(""); setSort(defaultSort); setProject(""); setCreateOpen(false); }, [section, defaultSort]);
   useEffect(() => {
     let active = true;
     void api.users().then(items => { if (active) { setUsers(items.filter(u => u.active)); setHistoricalUsers(items); } }).catch(cause => { if (active) setError(message(cause)); });
@@ -143,7 +148,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
           // those aggregate filters. Other collections load one page at a time.
           const page = section === "tasks"
             ? { objects: await api.objects(query, kind, sort === "due_date" ? "recent" : sort, false, controller.signal), total: 0, next_offset: null }
-            : await api.objectPage(query, kind, sort === "due_date" ? "recent" : sort, false, 0, controller.signal);
+            : await api.objectPage(query, kind, sort === "due_date" ? "recent" : sort, false, 0, controller.signal, inbox ? "inbox" : undefined);
           if (!active) return;
           setObjects(page.objects); setParticipants([]); setLoadedScope(scope);
           setCollectionTotal(page.total); setNextPage(page.next_offset); setLoading(false);
@@ -155,7 +160,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
       finally { if (active) setLoading(false); }
     }, 150);
     return () => { active = false; controller.abort(); window.clearTimeout(timer); };
-  }, [collection, query, kind, sort, refreshKey, scope]);
+  }, [collection, section, inbox, query, kind, sort, refreshKey, scope]);
   useEffect(() => { if (refreshState !== "done") return; const timer = window.setTimeout(() => setRefreshState("idle"), 1400); return () => clearTimeout(timer); }, [refreshState]);
   useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 30_000); return () => clearInterval(timer); }, []);
   const displayUsers = useMemo(() => [...new Map([...historicalUsers, ...users].map(user => [user.id, user])).values()], [historicalUsers, users]);
@@ -180,7 +185,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
     if (nextPage === null || loadingMore || !controller || controller.signal.aborted || loadedScope !== scope) return;
     setLoadingMore(true); setError("");
     try {
-      const page = await api.objectPage(query, kind, sort === "due_date" ? "recent" : sort, false, nextPage, controller.signal);
+      const page = await api.objectPage(query, kind, sort === "due_date" ? "recent" : sort, false, nextPage, controller.signal, inbox ? "inbox" : undefined);
       if (controller.signal.aborted) return;
       setObjects(current => [...new Map([...current, ...page.objects].map(object => [object.id, object])).values()]);
       setCollectionTotal(page.total); setNextPage(page.next_offset);
@@ -206,7 +211,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
   }
   return <main className={collapsed ? "app nav-collapsed" : "app"}>
     <aside className="nav-rail" onKeyDown={event => { if (event.key === "Escape" && narrow && !collapsed) { event.stopPropagation(); closeNavigation(); } }}><div className="nav-head"><div className="brand" title={branding.name}><span className="brand-mark">{brandMark(branding.name)}</span>{!collapsed && <span className="brand-name">{branding.name}</span>}</div><button ref={navToggle} className="collapse-button" title={branding.name} onClick={() => setCollapsed(value => !value)} aria-expanded={!collapsed} aria-controls="workspace-navigation" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"}><span className="collapse-chevron" aria-hidden="true">‹</span><span className="brand-mark collapsed-brand-mark" aria-hidden="true">{brandMark(branding.name)}</span></button></div>
-      <nav id="workspace-navigation" aria-label={branding.name}>{(Object.keys(sections) as Section[]).filter(key => key !== "access" && (key !== "publishing" || publishingCalendarUrl)).map(key => <NavButton key={key} section={key} active={section === key} compact={collapsed} onClick={() => openSection(key)} />)}</nav>
+      <nav id="workspace-navigation" aria-label={branding.name}>{(Object.keys(sections) as Section[]).filter(key => key !== "access" && (key !== "publishing" || publishingCalendarUrl) && (key !== "inventory" || identity.overlay_inventory)).map(key => <NavButton key={key} section={key} active={section === key} compact={collapsed} onClick={() => openSection(key)} />)}</nav>
       <div className="nav-access"><NavButton section="access" active={section === "access"} compact={collapsed} onClick={() => openSection("access")} />{!automaticEntry && <button className="nav-button" title={`Sign out (${identity.role})`} aria-label="Sign out" onClick={async () => { try { await request("logout", {}); onLogout(); } catch (cause) { setError(message(cause)); } }}><span aria-hidden="true">↪</span>{!collapsed && "Sign out"}</button>}</div>
       <div className="nav-foot" title={`Authenticated ${identity.role}`}><span className="status-dot" />{!collapsed && `${identity.role} · Shared workspace`}</div>
     </aside>
@@ -224,11 +229,11 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
         {!board && <label className="sort-control"><span className="sr-only">Sort {sections[section]}</span><select aria-label={`Sort ${sections[section]}`} value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="recent">Recent</option><option value="connected">Connected</option>{section === "tasks" && <option value="due_date">Due date</option>}</select></label>}
         {section === "tasks" && <button className={`completed-toggle${showDone ? " active" : ""}`} aria-pressed={showDone} aria-label={showDone ? "Hide completed" : "Show completed"} onClick={() => setShowDone(value => !value)}>✓</button>}<span className="collection-count" aria-label={`${count} records`}>{count}</span></>}
       <button className="refresh-button" disabled={refreshState === "refreshing"} onClick={() => { setRefreshState("refreshing"); setRefreshKey(value => value + 1); }} aria-label="Refresh current view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 5.5A5.5 5.5 0 1 0 13 11" /><path d="M13.2 2.5v3.2H10" /></svg><span>{refreshState === "refreshing" ? "Refreshing…" : refreshState === "done" ? "Updated" : refreshState === "error" ? "Retry refresh" : "Refresh"}</span></button>
-      {collection && writable && section !== "users" && <button className="collection-new" onClick={() => setCreateOpen(true)} aria-label={`New ${section === "objects" ? "object" : newKind}`}><span aria-hidden="true">＋</span> New</button>}
+      {collection && writable && section !== "users" && <button className="collection-new" onClick={() => setCreateOpen(true)} aria-label={`New ${canChooseKind ? "object" : newKind}`}><span aria-hidden="true">＋</span> New</button>}
     </header>
     {(error || unavailableView) && <div className="error-banner"><div>{unavailableView && <span role="status">This view is unavailable. Showing the list. </span>}{error && <span role="alert">{error}</span>}</div>{error && <button aria-label="Dismiss error" onClick={() => setError("")}>×</button>}</div>}
-    <div className="workspace">{section === "publishing" ? <iframe className="publishing-frame" title="Publishing calendar" src={`${publishingCalendarUrl}/#embed`} /> : section === "schema" ? <SchemaWorkspace id={id} refreshKey={refreshKey} /> : section === "users" ? id ? <UserDetail id={id} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : <UserList users={displayUsers} query={query} sort={sort} /> : section === "threads" || section === "traces" ? <ConversationWorkspace section={section} id={id} identity={identity} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : section === "access" ? <Access identity={identity} users={users} refreshKey={refreshKey} onUsersChanged={() => setRefreshKey(value => value + 1)} /> : section === "connections" ? id ? <ConnectionDetail id={id} refreshKey={refreshKey} visuals={visuals} onLoaded={setLoadedTitle} /> : <ConnectionGraphWorkspace refreshKey={refreshKey} /> : id ? <section className="detail-page" key={`${id}:${artifactId}`}><ObjectDetail id={id} artifactId={artifactId} readingPositions={readingPositions.current} onLoaded={setLoadedTitle} writable={writable} users={users} displayUsers={displayUsers} visuals={visuals} refreshKey={refreshKey} /></section> : board ? <TaskBoard objects={items} visuals={visuals} loading={loading || loadedScope !== scope && !error} loadError={error} writable={writable} showDone={showDone} now={now} changeStatus={changeTaskStatus} reload={() => setRefreshKey(value => value + 1)} /> : <RecordList objects={items} groups={groups} visuals={visuals} section={section} now={now} loading={loading || loadedScope !== scope && !error} error={error} query={query}>{nextPage !== null && loadedScope === scope && <div className="collection-pagination"><span>{items.length} of {collectionTotal} records loaded</span><button className="secondary" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more records"}</button></div>}</RecordList>}</div></section>
-    {createOpen && <NewObject initialKind={newKind} chooseKind={section === "objects"} users={users} identity={identity} onCancel={() => setCreateOpen(false)} onCreated={objectId => { setCreateOpen(false); navigate(objectPath(objectId)); }} />}
+    <div className="workspace">{section === "inventory" ? <OverlayInventory refreshKey={refreshKey} /> : section === "publishing" ? <iframe className="publishing-frame" title="Publishing calendar" src={`${publishingCalendarUrl}/#embed`} /> : section === "schema" ? <SchemaWorkspace id={id} refreshKey={refreshKey} /> : section === "users" ? id ? <UserDetail id={id} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : <UserList users={displayUsers} query={query} sort={sort} /> : section === "threads" || section === "traces" ? <ConversationWorkspace section={section} id={id} identity={identity} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : section === "access" ? <Access identity={identity} users={users} refreshKey={refreshKey} onUsersChanged={() => setRefreshKey(value => value + 1)} /> : section === "connections" ? id ? <ConnectionDetail id={id} refreshKey={refreshKey} visuals={visuals} onLoaded={setLoadedTitle} /> : <ConnectionGraphWorkspace refreshKey={refreshKey} /> : id ? <section className="detail-page" key={`${id}:${artifactId}`}><ObjectDetail id={id} artifactId={artifactId} readingPositions={readingPositions.current} onLoaded={setLoadedTitle} writable={writable} users={users} displayUsers={displayUsers} visuals={visuals} refreshKey={refreshKey} /></section> : board ? <TaskBoard objects={items} visuals={visuals} loading={loading || loadedScope !== scope && !error} loadError={error} writable={writable} showDone={showDone} now={now} changeStatus={changeTaskStatus} reload={() => setRefreshKey(value => value + 1)} /> : <RecordList objects={items} groups={groups} visuals={visuals} section={section} now={now} loading={loading || loadedScope !== scope && !error} error={error} query={query}>{nextPage !== null && loadedScope === scope && <div className="collection-pagination"><span>{items.length} of {collectionTotal} records loaded</span><button className="secondary" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more records"}</button></div>}</RecordList>}</div></section>
+    {createOpen && <NewObject initialKind={newKind} chooseKind={canChooseKind} users={users} identity={identity} onCancel={() => setCreateOpen(false)} onCreated={objectId => { setCreateOpen(false); navigate(objectPath(objectId)); }} />}
   </main>;
 }
 
@@ -246,7 +251,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
   useLayoutEffect(() => {
     if (!loaded || artifactId) return;
     const scroller = page.current!.closest<HTMLElement>(".detail-page")!;
-    const disclosures = () => [...scroller.querySelectorAll("details")];
+    const disclosures = () => [...scroller.querySelectorAll<HTMLDetailsElement>("details:not(.related-traces)")];
     const label = (element: HTMLDetailsElement) => element.querySelector("summary")?.textContent ?? "";
     const previous = readingPositions.get(id);
     if (previous) {
@@ -289,6 +294,16 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
     });
     chain.current = result.catch(() => {}); return result;
   }
+  function completeReview(object: RecordObject) {
+    const result = chain.current.then(async () => {
+      if (dirty.current.size || latest.current?.object.revision !== object.revision) {
+        throw new Error("Finish editing and review the latest version before marking this Object processed.");
+      }
+      await api.completeReview(object, load);
+    });
+    chain.current = result.catch(() => {});
+    return result;
+  }
   if (!detail) return <Blank error={error} />;
   const object = detail.object;
   const relatedConnections = detail.connections;
@@ -321,10 +336,12 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
   return <div ref={page} className={`record-page${isTask ? " task-detail" : ""}`}><div className="record-primary"><div className="detail-form">
     {editor("title", `${label} title`, "detail-title-editor", false, true)}
     <div className="detail-object-id"><ObjectId id={id} rowPill /><AttributionStack users={participants.filter(p => p.object_id === id).map(p => userAttribution(p.user, p.role))} limit={participants.length} /></div>
+    <ObjectReview state={object.review_state} writable={editable} onComplete={() => completeReview(object)} />
     {isTask ? <section className="properties-block" aria-label="Task properties"><div className="task-workflow-properties">
       <Property label="Status"><TaskStatusBadge status={taskOf(object).status} /></Property>
       <Property label="Assigned to"><TaskAssignee task={taskOf(object)} visuals={visuals} /></Property>
       <Property label="Due">{text(object.fields.due_at) ? <time dateTime={text(object.fields.due_at)}>{new Date(text(object.fields.due_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time> : "Not recorded"}</Property>
+      <Property label="Est. time">{taskEstimate(object) ?? "Not estimated"}</Property>
       <Property label="Priority">{text(object.fields.priority) ? titleCase(text(object.fields.priority)) : "Not set"}</Property>
       <Property label="Project">{text(object.fields.project) || "Not set"}</Property>
       <Property label="Work type">{object.fields.work_kind === "code" ? "Code / repository change" : "General"}</Property>
@@ -350,7 +367,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
       {error && <p role="alert">{error}</p>}
     </div></CreateModal>}
     <RelatedGroups object={object} connections={relatedConnections} visuals={detailVisuals} />
-    <FocusedObjectGraph objectId={id} objectTitle={object.title} refreshKey={object.revision + refreshKey} />
+    <FocusedObjectGraph objectId={id} objectTitle={object.title} refreshKey={object.revision + refreshKey} hideTraces />
   </div></div>;
 }
 
@@ -358,7 +375,23 @@ function RecordAttribution({ object, visuals }: { object: Endpoint; visuals: Rea
   return <AttributionStack users={visuals.get(object.id)?.users ?? visuals.get(object.metadata?.created_by ?? "")?.users ?? []} />;
 }
 function RelatedGroups({ object, connections, visuals }: { object: RecordObject; connections: RelatedConnection[]; visuals: ReadonlyMap<string, ObjectVisual> }) {
-  return <Section title={`Connections (${connections.length})`}><div className="connections related-object-list">{connections.map(connection => <RelatedObject key={connection.id} connection={connection} currentId={object.id} visuals={visuals} />)}</div>{!connections.length && <p className="muted">No connections.</p>}</Section>;
+  const otherConnections: RelatedConnection[] = [];
+  const traces: RelatedConnection[] = [];
+  for (const connection of connections) {
+    const endpoint = connection.from_id === object.id ? connection.to_object : connection.from_object;
+    (endpoint.kind === "trace" ? traces : otherConnections).push(connection);
+  }
+  const renderRow = (connection: RelatedConnection) => <RelatedObject key={connection.id} connection={connection} currentId={object.id} visuals={visuals} />;
+  return <>
+    <Section title={`Connections (${otherConnections.length})`}>
+      <div className="connections related-object-list">{otherConnections.map(renderRow)}</div>
+      {!otherConnections.length && <p className="muted">No connections.</p>}
+    </Section>
+    {traces.length > 0 && <details className="detail-section detail-disclosure related-traces">
+      <summary>Traces</summary>
+      <div className="connections related-object-list">{traces.map(renderRow)}</div>
+    </details>}
+  </>;
 }
 
 function RelatedObject({ connection, currentId, visuals }: { connection: RelatedConnection; currentId: string; visuals: ReadonlyMap<string, ObjectVisual> }) {

@@ -21,6 +21,7 @@ INPUT_SCHEMA = obj({
     "object_id": {**UUID_SCHEMA, "description": "Endpoint filter for connections, including typed User/Artifact/Trace endpoints."},
     "query": string("Optional connection-explanation or Object title/description query."),
     "kind": {"type": "string", "enum": KINDS},
+    "review_state": {"type": "string", "enum": ["inbox", "processed"], "description": "Object collection only. Use inbox and a bounded limit to select records awaiting review."},
     "field": {"type": "string", "enum": ["body", "text"], "description": "Correction representation string field; enables offset/limit windows of corrected text."},
     "issue_url": string("Canonical GitHub Issue URL, for issue_task."),
     "limit": integer(1, 48000), "offset": integer(0, 2147483647), "expected_revision": REVISION,
@@ -94,9 +95,8 @@ async def execute(arguments: dict, client: Client) -> dict:
             if "object_id" in arguments:
                 params["object_id"] = arguments["object_id"]
         if resource == "objects":
-            allowed.add("kind")
-            if "kind" in arguments:
-                params["kind"] = arguments["kind"]
+            allowed.update({"kind", "review_state"})
+            params.update({key: arguments[key] for key in ("kind", "review_state") if key in arguments})
     else:
         path = {"schema": "/api/schema", "contract": "/api/contract", "index": "/api/retrieval/status",
                 "issue_task": "/api/tasks/by-issue"}[resource]
@@ -133,6 +133,8 @@ async def execute(arguments: dict, client: Client) -> dict:
                   "total_characters": len(text), "next_offset": end if end < len(text) else None}
     # Ordinary browse remains selectable metadata even if UI API uses rich rows.
     if resource == "objects":
-        result = {**result, "objects": [{k: o[k] for k in ("id", "kind", "title", "description", "revision") if k in o}
+        if "review_state" in params and result.get("review_state") != params["review_state"]:
+            raise CommonsError("incompatible_api", "The configured Commons server does not support Object review filtering.", saved=False)
+        result = {**result, "objects": [{k: o[k] for k in ("id", "kind", "title", "description", "revision", "review_state") if k in o}
                    | {"read": f"/api/objects/{o['id']}"} for o in result.get("objects", [])]}
     return result

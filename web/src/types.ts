@@ -1,4 +1,5 @@
 export type ObjectKind = "task" | "thread" | "entity" | "source" | "note" | "theme" | "event";
+export type ReviewState = "inbox" | "processed";
 export type TaskStatus = "backlog" | "todo" | "doing" | "review" | "done" | "blocked";
 export type SourceKind = "article" | "paper" | "podcast_episode" | "video" | "book" | "report" | "document" | "dataset" | "web_page" | "social_post" | "other";
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
@@ -6,6 +7,7 @@ export type Fields = Record<string, JsonValue>;
 export interface RecordObject {
   id: string;
   kind: ObjectKind;
+  review_state: ReviewState;
   title: string;
   description: string;
   fields: Fields;
@@ -43,7 +45,7 @@ export interface Artifact {
   expected_size_bytes: number | null; semantic_indexing_enabled: boolean; metadata: Record<string, unknown>;
   supersedes_artifact_id: string | null; captured_at: string | null;
 }
-export interface Identity { id: string; role: "admin" | "member" | "reader"; mode: "session" | "agent"; write_kinds: string[] }
+export interface Identity { id: string; role: "admin" | "member" | "reader"; mode: "session" | "agent"; write_kinds: string[]; overlay_inventory?: boolean }
 export interface Credential { id: string; account_id: string; label: string; write_kinds: string[]; revoked: boolean }
 
 // Retained Context presentation contracts; no fabricated provenance or actor type.

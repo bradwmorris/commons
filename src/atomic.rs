@@ -500,6 +500,7 @@ pub async fn apply(
                 "body",
                 "fields",
             ],
+            "complete_review" => &["op", "object_id", "expected_revision"],
             "delete_object" => &[
                 "op",
                 "object_id",
@@ -636,6 +637,23 @@ pub async fn apply(
                 .await?;
                 bump(&mut tx, &a, oid, rev, "update_object").await?;
                 changes.push(json!({"id":oid,"revision":rev+1}));
+            }
+            "complete_review" => {
+                let oid = id(op, "object_id")?;
+                let rev = revision(op, "expected_revision")?;
+                lock_object(&mut tx, &a, oid, rev).await?;
+                let updated = sqlx::query(
+                    "UPDATE objects SET review_state='processed' WHERE id=$1 AND review_state='inbox'
+                     AND COALESCE(provenance->>'historical_only','false')<>'true'",
+                )
+                .bind(oid)
+                .execute(&mut *tx)
+                .await?;
+                if updated.rows_affected() == 0 {
+                    return Err(fail(StatusCode::CONFLICT, "Object is not awaiting review"));
+                }
+                bump(&mut tx, &a, oid, rev, "complete_review").await?;
+                changes.push(json!({"id":oid,"revision":rev+1,"review_state":"processed"}));
             }
             "delete_object" => {
                 changes.push(records::delete(&mut tx, &a, op).await?);
@@ -909,7 +927,7 @@ pub async fn schema_snapshot(State(app): State<App>, headers: HeaderMap) -> Resu
     drop(tx);
     let Json(write_contract) = crate::contract(State(app), headers).await?;
     Ok(Json(
-        json!({"schema_version":12,"columns":cols,"relationships":links,"object_kinds":KINDS,"write_contract":write_contract}),
+        json!({"schema_version":crate::installation::schema_version(),"columns":cols,"relationships":links,"object_kinds":KINDS,"write_contract":write_contract}),
     ))
 }
 

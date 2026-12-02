@@ -1,6 +1,6 @@
 // Kanban presentation adapted from Context 91b31f4 (MIT); see ../CONTEXT-LICENSE.
 import { useEffect, useRef, useState } from "react";
-import { TaskAttribution, TaskIssueLink, TaskProject, TaskReadiness, taskOf } from "./TaskIdentity";
+import { TaskAttribution, TaskEstimate, TaskIssueLink, TaskProject, TaskReadiness, taskOf } from "./TaskIdentity";
 import { formatTaskDueDate } from "./taskDateGroups";
 import { interceptNavigation, objectPath } from "./routing";
 import type { ObjectVisual, RecordObject, TaskStatus } from "./types";
@@ -75,7 +75,7 @@ export function TaskBoard({ objects, visuals, loading, loadError, writable, show
               {object.description && <p>{object.description}</p>}
               {typeof object.fields.blocked_reason === "string" && object.fields.blocked_reason && <p className="task-blocked-reason"><strong>Blocked:</strong> {object.fields.blocked_reason}</p>}
               <TaskProject task={task} /><TaskReadiness task={task} />
-              <footer><div className="task-card-meta"><TaskIssueLink url={task.github_issue_url} /><time className={`task-due${task.status !== "done" && new Date(task.due_at!).getTime() < now.getTime() ? " overdue" : ""}`} dateTime={task.due_at ?? undefined}>{formatTaskDueDate(task.due_at, now)}</time></div>
+              <footer><div className="task-card-meta"><TaskIssueLink url={task.github_issue_url} /><TaskEstimate object={object} /><time className={`task-due${task.status !== "done" && new Date(task.due_at!).getTime() < now.getTime() ? " overdue" : ""}`} dateTime={task.due_at || undefined} title={task.due_at ? new Date(task.due_at).toLocaleString() : undefined}>{formatTaskDueDate(task.due_at)}</time></div>
                 <div className="task-card-actions"><TaskAttribution task={task} visuals={visuals} /><select aria-label={`Move ${object.title}`} value={task.status} disabled={disabled} onChange={event => requestMove(object, event.target.value as TaskStatus)}>{columns.map(option => <option key={option.status} value={option.status}>{option.label}</option>)}</select></div></footer>
             </article>;
           })}{!objects.some(object => object.fields.status === column.status) && <div className="column-empty">No tasks</div>}</div>

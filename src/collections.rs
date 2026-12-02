@@ -11,6 +11,7 @@ pub struct Search {
     limit: Option<i64>,
     offset: i64,
     archived: bool,
+    review_state: Option<String>,
     object_id: Option<Uuid>,
 }
 impl Search {
@@ -36,14 +37,25 @@ pub async fn list(
     {
         return Err(invalid("Unsupported Object kind"));
     }
+    if q.review_state
+        .as_deref()
+        .is_some_and(|state| !matches!(state, "inbox" | "processed"))
+    {
+        return Err(invalid("Unsupported Object review state"));
+    }
     let mut tx = app.db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        .execute(&mut *tx)
+        .await?;
     actor(&app, &headers, &mut tx, false).await?;
-    let filter = "($1='' OR to_tsvector('english',o.title||' '||o.description) @@ plainto_tsquery('english',$1)) AND ($2::text IS NULL OR o.kind=$2) AND (o.kind<>'thread' OR $2='thread') AND COALESCE(o.provenance->>'historical_only','false')<>'true' AND o.provenance->>'deleted_at' IS NULL AND o.provenance->'capture'->>'deleted_at' IS NULL AND NOT $3";
+    let filter = "($1='' OR to_tsvector('english',o.title||' '||o.description) @@ plainto_tsquery('english',$1)) AND ($2::text IS NULL OR o.kind=$2) AND (o.kind<>'thread' OR $2='thread' OR $4::text IS NOT NULL)
+      AND ($4::text IS NULL OR o.review_state=$4) AND COALESCE(o.provenance->>'historical_only','false')<>'true' AND o.provenance->>'deleted_at' IS NULL AND o.provenance->'capture'->>'deleted_at' IS NULL AND NOT $3";
     let count =
         sqlx::query_scalar::<_, i64>(&format!("SELECT count(*) FROM objects o WHERE {filter}"))
             .bind(&q.q)
             .bind(&q.kind)
             .bind(q.archived)
+            .bind(&q.review_state)
             .fetch_one(&mut *tx)
             .await?;
     let sort = match q.sort.as_deref() {
@@ -51,11 +63,14 @@ pub async fn list(
         Some("updated") => "o.metadata->>'updated_at' DESC NULLS LAST,o.id",
         _ => "o.metadata->>'created_at' DESC NULLS LAST,o.id",
     };
-    let rows=sqlx::query_scalar::<_,Value>(&format!("SELECT to_jsonb(o)||jsonb_build_object('connection_count',(SELECT count(*) FROM connections c WHERE c.from_id=o.id OR c.to_id=o.id)) FROM objects o WHERE {filter} ORDER BY {sort} LIMIT $4 OFFSET $5").replace("ORDER BY connection_count","ORDER BY (SELECT count(*) FROM connections c WHERE c.from_id=o.id OR c.to_id=o.id)"))
- .bind(&q.q).bind(&q.kind).bind(q.archived).bind(l).bind(q.offset).fetch_all(&mut *tx).await?;
-    Ok(Json(
-        json!({"objects":rows,"total":count,"limit":l,"offset":q.offset,"next_offset":(q.offset+l<count).then_some(q.offset+l)}),
-    ))
+    let rows=sqlx::query_scalar::<_,Value>(&format!("SELECT to_jsonb(o)||jsonb_build_object('connection_count',(SELECT count(*) FROM connections c WHERE c.from_id=o.id OR c.to_id=o.id)) FROM objects o WHERE {filter} ORDER BY {sort} LIMIT $5 OFFSET $6").replace("ORDER BY connection_count","ORDER BY (SELECT count(*) FROM connections c WHERE c.from_id=o.id OR c.to_id=o.id)"))
+ .bind(&q.q).bind(&q.kind).bind(q.archived).bind(&q.review_state).bind(l).bind(q.offset).fetch_all(&mut *tx).await?;
+    let mut result = json!({"objects":rows,"total":count,"limit":l,"offset":q.offset,
+        "next_offset":(q.offset.saturating_add(l)<count).then(||q.offset+l)});
+    if let Some(review_state) = q.review_state {
+        result["review_state"] = json!(review_state);
+    }
+    Ok(Json(result))
 }
 pub async fn users(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     let mut tx = app.db.begin().await?;
