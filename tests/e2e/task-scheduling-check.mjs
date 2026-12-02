@@ -42,8 +42,8 @@ try {
   await dialog.getByLabel("Due date & time", { exact: false }).fill(late + "T12:00");
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(dialog.getByRole("alert")).toContainText("or use Backlog");
-  await dialog.getByLabel("Priority", { exact: true }).selectOption("high");
-  await dialog.getByLabel("Scheduling").selectOption("backlog");
+  await dialog.locator("select[name=priority]").selectOption("high");
+  await dialog.getByRole("combobox", { name: /Scheduling/ }).selectOption("backlog");
   await expect(dialog.getByLabel("Due date & time", { exact: false })).toHaveCount(0);
   await dialog.getByRole("button", { name: "Create task" }).click();
   await expect(page.getByRole("button", { name: "Schedule task" })).toBeVisible();
