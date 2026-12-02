@@ -99,6 +99,7 @@ LINK = operation("create_connection", {**ENDPOINTS, "from_revision": FROM_REVISI
     "explanation": string("Specific supported reason for this directed link; at most4000 UTF-8 bytes.", minLength=1, maxLength=4000),
 }, ["kind", "explanation"])
 OPERATIONS = [CREATE, ENSURE, UPDATE,
+    operation("complete_review", BASE, ["object_id", "expected_revision"]),
     operation("delete_object", {**BASE, "acknowledge_owned_content_deletion": {"const": True, "description": "Remove this ordinary Object and owned evidence/history content; ID tombstone and deletion audit remain. Independent connected Objects survive. Threads require separate managed deletion."}}, ["object_id", "expected_revision", "acknowledge_owned_content_deletion"]),
     operation("append_artifact", {**BASE, "body": string("Original evidence text; maximum16 MiB UTF-8.")}, ["object_id", "expected_revision", "body"]),
     operation("save_artifact", {**BASE, "artifact": ARTIFACT}, ["object_id", "expected_revision", "artifact"]), LINK,

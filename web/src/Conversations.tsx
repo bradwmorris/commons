@@ -1,14 +1,15 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { request } from "./api";
+import { api, request } from "./api";
 import { ThreadSearch } from "./ThreadSearch";
 import { NativeTrace } from "./NativeTrace";
+import { ObjectReview } from "./ObjectReview";
 import { ObjectId } from "./ObjectIdentity";
 import { CaptureRelationships } from "./CaptureRelationships";
 import { AttributionStack, ObjectTypeBadge } from "./RecordVisuals";
 import { WorkspaceToolbar } from "./WorkspaceToolbar";
 import { StoredText } from "./StoredText";
 import { interceptNavigation, navigate } from "./routing";
-import type { Identity, UserAttribution } from "./types";
+import type { Identity, RecordObject, UserAttribution } from "./types";
 
 type Coverage = { status?: string; messages?: string; tools?: string; attachments?: string; history?: string; gaps?: string[] };
 type ChatRow = { id: string; title: string; provider: string; coverage: Coverage; imported: boolean; updated_at: string; participants: UserAttribution[] };
@@ -19,7 +20,7 @@ type Item = { participants: UserAttribution[]; model?: { provider?: string; id?:
   attachments: { id: string; title: string | null; media_type: string | null; capture_outcome: string; capture_reason: string | null; stored: boolean }[];
   correction: { reason: string; representation: unknown } | null };
 type ChatDetail = { participants: UserAttribution[]; chat: { chat_id: string; provider: string; owner_id: string; coverage: Coverage; parent_chat_id: string | null; import_provenance: unknown };
-  object: { title: string; revision: number }; items: Item[]; total: number; next_offset: number | null };
+  object: Pick<RecordObject, "id" | "title" | "revision" | "review_state">; items: Item[]; total: number; next_offset: number | null };
 type RunDetail = { participants: UserAttribution[]; id: string; kind: string; status: string; parent_run_id: string | null; chat_object_id: string | null;
   actor_id: string | null; source_created_at: string | null; started_at: string | null; completed_at: string | null;
   input: unknown; trace: unknown[]; result: unknown; review: unknown; error: string | null;
@@ -139,6 +140,11 @@ function Conversation({ id, identity, refreshKey, onLoaded }: { id: string; iden
   const canDelete = identity.role !== "reader" && (identity.id === page.chat.owner_id || identity.role === "admin");
   return <>
     <h1 className="detail-title">{page.object.title}</h1><AttributionStack users={page.participants ?? []} />
+    <ObjectReview state={page.object.review_state} writable={identity.role !== "reader"} disabled={busy || deleting}
+      onComplete={() => api.completeReview(page.object, async () => {
+        const { object } = await request<ChatDetail>(`chats/${id}?limit=1`);
+        setPage(current => current && current.object.revision <= object.revision ? { ...current, object } : current);
+      })} />
     <section className="properties-block" aria-label="Thread properties"><div className="properties-grid">
       <Property label="Type">Thread</Property><Property label="Provider">{page.chat.provider}</Property>
       <Property label="Coverage">{coverage.status || "Unknown"}</Property><Property label="Items">{page.total}</Property>

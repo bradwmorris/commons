@@ -120,6 +120,16 @@ class ToolTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["objects"], [{"id": OID, "title": "Record", "read": f"/api/objects/{OID}"}])
         self.assertEqual(result["next_offset"], 5)
 
+    async def test_inbox_browse_passes_filter_and_returns_review_state(self):
+        c = Client({"review_state": "inbox", "objects": [{"id": OID, "revision": 2, "review_state": "inbox"}]})
+        result = await read.execute({"resource": "objects", "review_state": "inbox", "limit": 2}, c)
+        self.assertEqual(c.calls[0][1:3], ("/api/objects", {"q": "", "limit": 2, "offset": 0, "review_state": "inbox"}))
+        self.assertEqual(result["objects"][0]["review_state"], "inbox")
+        self.assertEqual(result["objects"][0]["revision"], 2)
+        with self.assertRaises(CommonsError) as caught:
+            await read.execute({"resource": "objects", "review_state": "inbox"}, Client({"objects": []}))
+        self.assertEqual(caught.exception.code, "incompatible_api")
+
     async def test_resource_specific_arguments_never_silently_ignored(self):
         c = Client()
         for args in ({"resource": "schema", "id": OID}, {"resource": "object"},
@@ -212,7 +222,7 @@ class ToolTests(unittest.IsolatedAsyncioTestCase):
     async def test_all_write_operation_shapes_are_discoverable(self):
         names = {s["properties"]["op"]["const"] for s in write.INPUT_SCHEMA["properties"]["operations"]["items"]["oneOf"]}
         self.assertEqual(names, {"create_object", "ensure_task", "update_object", "append_artifact", "save_artifact",
-                                "create_connection", "update_connection", "delete_connection", "delete_object", "correct_evidence"})
+                                "create_connection", "update_connection", "delete_connection", "delete_object", "complete_review", "correct_evidence"})
         validate({"idempotency_key": "x", "operations": [{"op": "create_object", "local_ref": "new", "kind": "note",
             "title": "A decision", "description": "A decision about the delivery route.", "body": "Use the east entrance.", "fields": {"intent": "fact"}}]}, write.INPUT_SCHEMA)
 

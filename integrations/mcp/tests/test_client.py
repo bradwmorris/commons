@@ -130,14 +130,14 @@ class ClientTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(result["artifact"]["body"]), len(body))
 
     async def test_connection_gate_is_read_only_and_rejects_missing_old_or_future_schema(self):
-        for schema in (None, 9, 10, 11, 12, 13):
+        for schema in (None, 9, 10, 11, 12, 13, 14):
             calls = []
             async def handle(request):
                 calls.append(request)
                 return httpx.Response(200, json={"schema_version": schema, "contract_version": "commons/0.1"})
             async with HttpClient(Config("https://commons.example", "synthetic-secret"),
                                   transport=httpx.MockTransport(handle)) as client:
-                if schema in (10, 11, 12):
+                if schema in (10, 11, 12, 13):
                     self.assertEqual((await client.check_compatibility())["schema_version"], schema)
                 else:
                     with self.assertRaises(CommonsError) as caught:

@@ -256,3 +256,8 @@ Use a separate agent User/token per agent, independent of model/provider login.
 The schema12 candidate adds `commons_write` operation `delete_object` for ordinary Objects, requiring current revision and `acknowledge_owned_content_deletion:true`. Default validation remains non-saving. Thread managed deletion remains a separate HTTP owner/admin operation. `commons_search` includes visible captured bodies in `objects`/`all` and adds `threads`; follow `thread_text` reads with the returned revision/window. Native spans and incomplete Source evidence remain excluded, with explicit exclusion counts. Schema10/11/12 compatibility at connection time does not make schema12 capabilities available on an older server; inspect the installed contract. Refresh the installed MCP package/tool discovery with the reviewed release; editing source does not update an existing connector.
 
 The schema12 deletion/conversation-search package is version **0.1.5**. Build and install its exact reviewed wheel when updating an existing local installation; a force reinstall of the same version can reuse an older cached local wheel. Verify fresh tool discovery and the live schema after installation.
+
+In schema 13, use `commons_read` with `resource=objects`, `review_state=inbox`
+and a bounded `limit` to select pending Objects and their revisions. Use
+`commons_write` with `complete_review` after review. The connector can still
+connect to schema 10–12 servers. The Inbox requires schema 13.

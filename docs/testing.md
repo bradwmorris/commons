@@ -6,7 +6,7 @@ retrieval acceptance runs separately as described below.
 
 ## Commands shared by Orbs and CI
 
-Schema-12 `verify` uses disposable Docker Compose PostgreSQL 16.15/pgvector 0.8.1,
+Schema-13 `verify` uses disposable Docker Compose PostgreSQL 16.15/pgvector 0.8.1,
 separate migrator/application roles and the packaged application. It does not require
 native PostgreSQL. It runs the current atomic-schema HTTP/fault suites, real compact
 UI journeys, PostgreSQL/API restart readback, Rust tests, MCP and tool boundary tests.
@@ -15,7 +15,7 @@ A model-free verify run checks lexical behavior; real-model acceptance remains s
 `COMMONS_CHROMIUM_BINARY` may identify an installed Chromium executable; otherwise
 the pinned Playwright installation is required. All fixture volumes are deleted.
 
-For schema12 verify, use a working Docker Engine/Compose daemon, Python 3, uv,
+For schema 13 verify, use a working Docker Engine/Compose daemon, Python 3, uv,
 the pinned Rust toolchain, Node/npm, and browser tooling. Verify runs the Rust,
 MCP and tool suites locally as well as the packaged API checks. Native PostgreSQL
 and its port 55432 are not prerequisites for this Compose lane. Source `check`
@@ -86,7 +86,7 @@ current source: summary records the binary hash and Git revision/dirty flag.
 
 ## Isolation, cleanup and failure evidence
 
-Schema12 verify creates a randomly named disposable Compose installation, private
+Schema 13 verify creates a randomly named disposable Compose installation, private
 configuration/credentials, application image selection and loopback port. It does
 not adopt an existing database or require native port 55432. Its cleanup removes
 only its fixture containers, networks and volumes; inspect its report if interrupted.
@@ -261,3 +261,10 @@ bounded fallback after representative timing checks, not an arbitrary SQL tool.
 `check` and `verify` cover the schema12 source, ordinary Object deletion (all six writable kinds, revisions, scope denial, validation rollback, stable receipt replay, owned evidence removal and independent linked knowledge preservation), captured-body search/read windows, correction/append stale references, managed deletion replay fences and explicit native-span exclusion. Verify also executes the three tool modules against real HTTP, then the rendered deletion cancel/confirm journey and PostgreSQL/API restart. These use only disposable synthetic fixtures.
 
 On Docker-capable hosts with an existing pinned **model-only** cache volume, the real-model retrieval lane can also run via `scripts/testing/run retrieval --disposable-model --model-volume EXPLICIT_VOLUME`. It mounts the selected cache read-only, copies it into disposable model-container storage, creates separate PostgreSQL/API processes, exercises bounded Thread chunking/current correction/deletion fences and semantic retrieval, and runs the existing labelled retrieval corpus. It never adopts a knowledge database or modifies the selected cache. Missing/wrong model pins fail. This is distinct from the documented native PG15 lane and is not a live migration or full-capacity conversation benchmark.
+
+## Object Inbox
+
+The atomic HTTP suite checks Inbox entry through standard creation, Issue pairing
+and capture, then verifies scoped completion, revision conflicts, rollback,
+receipt replay and capture append behavior. The browser suite creates and
+completes a Note and opens and completes a captured Thread from the Inbox.

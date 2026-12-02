@@ -190,3 +190,11 @@ button:disabled { cursor: not-allowed; }
   line-height: 1.55;
 }
 .overlay-inventory code { overflow-wrap: anywhere; }
+.object-review {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.65rem;
+  margin: 0.65rem 0;
+}
+.object-review .form-error { flex-basis: 100%; }

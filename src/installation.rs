@@ -2,6 +2,14 @@ use super::*;
 
 pub static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!();
 
+pub fn schema_version() -> i64 {
+    MIGRATIONS
+        .iter()
+        .last()
+        .expect("Commons has migrations")
+        .version
+}
+
 /// Container secrets and native environment configuration use the same CLI.
 /// Refuse ambiguous configuration rather than accidentally using an old credential.
 pub fn secret_setting(name: &str) -> std::result::Result<String, Box<dyn std::error::Error>> {
@@ -81,7 +89,7 @@ pub async fn health(State(app): State<App>) -> Result<Json<Value>> {
         "protected_demo":app.protected_demo_user.is_some(),
         "local_entry":app.local_user.is_some(),
         "branding":{"name":app.installation_name,"theme":app.theme},
-        "schema_version":MIGRATIONS.iter().last().map(|m| m.version)})))
+        "schema_version":schema_version()})))
 }
 
 /// Preserve oversized legacy text once as an Artifact, then enforce the same

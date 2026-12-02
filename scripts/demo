@@ -112,8 +112,8 @@ def seed():
     admin = Client(base)
     account = state['accounts']['admin']
     admin.call('login', {'username': account['username'], 'password': account['password']})
-    if admin.call('contract').get('schema_version') != 12:
-        raise RuntimeError('Demo seeding requires schema 12; no users or records were changed.')
+    if admin.call('contract').get('schema_version') not in (12, 13):
+        raise RuntimeError('Demo seeding requires schema 12 or 13; no users or records were changed.')
     users = admin.call('users')['users']
     for role in ('member', 'reader'):
         account = state['accounts'][role]

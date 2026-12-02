@@ -1,6 +1,6 @@
 import { endpointPath } from "./routing";
 import { PendingWrites } from "./pendingWrites";
-import type { Connection, ConnectionGraphSnapshot, Credential, Detail, Fields, Identity, Participant, RecordObject, User } from "./types";
+import type { Connection, ConnectionGraphSnapshot, Credential, Detail, Fields, Identity, Participant, RecordObject, ReviewState, User } from "./types";
 
 export class ApiError extends Error {
   constructor(message: string, public readonly status: number) { super(message); }
@@ -54,9 +54,10 @@ export const api = {
     }
     return first;
   },
-  objectPage(q = "", kind = "", sort: Sort = "recent", archived = false, offset = 0, signal?: AbortSignal): Promise<ObjectPage> {
+  objectPage(q = "", kind = "", sort: Sort = "recent", archived = false, offset = 0, signal?: AbortSignal, reviewState?: ReviewState): Promise<ObjectPage> {
     const params = new URLSearchParams({ q, sort, archived: String(archived), limit: "50", offset: String(offset) });
     if (kind) params.set("kind", kind);
+    if (reviewState) params.set("review_state", reviewState);
     return request(`objects?${params}`, undefined, signal);
   },
   // Explicit full enumeration for consumers whose grouping needs the complete set.
@@ -119,6 +120,10 @@ export const api = {
       total_connections: connectionPage?.total ?? previous?.total_connections ?? 0 };
   },
   apply: (operations: unknown[], idempotencyKey: string = crypto.randomUUID()) => request<ApplyResult>("apply", { contract_version: "commons/0.1", idempotency_key: idempotencyKey, operations }),
+  async completeReview(object: Pick<RecordObject, "id" | "revision">, readBack: () => Promise<void>) {
+    const operations = [{ op: "complete_review", object_id: object.id, expected_revision: object.revision }];
+    await updates.resolve(object, operations, key => api.apply(operations, key), readBack);
+  },
   async update(object: RecordObject, changes: { title?: string; description?: string; body?: string; fields?: Fields }) {
     const operations = [{ op: "update_object", object_id: object.id, expected_revision: object.revision,
       ...changes }];
