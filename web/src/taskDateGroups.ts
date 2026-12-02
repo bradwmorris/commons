@@ -67,19 +67,11 @@ export function groupListByDateField(
   return groups;
 }
 
-export function formatTaskDueDate(value: string | null, now = new Date(), timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone): string {
-  if (value === null) return "No due date";
+export function formatTaskDueDate(value: string | null, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone): string {
+  if (!value) return "No due date";
   const due = new Date(value);
   if (!Number.isFinite(due.getTime())) return "Date unavailable";
-  const today = dateParts(now, timeZone);
-  const date = dateParts(due, timeZone);
-  const ordinalDelta = dayOrdinal(date) - dayOrdinal(today);
-  const dayLabel = ordinalDelta < 0 ? formatDay(date, today.year)
-    : ordinalDelta === 0 ? "Today"
-      : ordinalDelta === 1 ? "Tomorrow"
-        : formatDay(date, today.year);
-  const time = new Intl.DateTimeFormat(undefined, { timeZone, hour: "numeric", minute: "2-digit" }).format(due);
-  return `${dayLabel}, ${time}`;
+  return new Intl.DateTimeFormat("en-GB", { timeZone, day: "2-digit", month: "2-digit", year: "2-digit" }).format(due);
 }
 
 function dateParts(value: Date, timeZone: string): DateParts {

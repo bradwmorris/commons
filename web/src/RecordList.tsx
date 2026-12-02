@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { DescriptionSnippet } from "./DescriptionSnippet";
 import { ObjectId } from "./ObjectIdentity";
 import { AttributionStack, ObjectTypeBadge, TaskStatusBadge } from "./RecordVisuals";
-import { TaskAttribution, TaskIssueLink, TaskProject, TaskReadiness, taskOf } from "./TaskIdentity";
+import { TaskAttribution, TaskEstimate, TaskIssueLink, TaskProject, TaskReadiness, taskOf } from "./TaskIdentity";
 import { formatTaskDueDate, type TaskDateGroup } from "./taskDateGroups";
 import { endpointPath, interceptNavigation, sections, type Section } from "./routing";
 import type { ObjectVisual, RecordObject } from "./types";
@@ -18,13 +18,17 @@ export function RecordList({ objects, groups, visuals, section, now, loading, er
     const seconds = Math.max(0, Math.round((now.getTime() - new Date(object.metadata.created_at ?? "").getTime()) / 1000));
     const created = !Number.isFinite(seconds) ? "—" : seconds < 60 ? "now" : seconds < 3600 ? `${Math.floor(seconds / 60)}m ago` : seconds < 86400 ? `${Math.floor(seconds / 3600)}h ago` : `${Math.floor(seconds / 86400)}d ago`;
     const path = endpointPath(object);
-    return <div className={groups ? "record due-date-record" : "record"} key={object.id}>
+    return <div className={section === "tasks" && task ? "record task-list-record" : "record"} key={object.id}>
       <a className="record-open" href={path} onClick={event => interceptNavigation(event, path)} aria-label={`Open ${object.title}`} />
       <span className="record-kind">{section === "tasks" && task ? <TaskProject task={task} /> : <ObjectTypeBadge kind={object.kind} compact />}</span>
       <span className="record-id"><ObjectId id={object.id} rowPill /></span>
       <span className="record-main"><span className="record-title"><strong>{object.title}</strong>{task && <TaskStatusBadge status={task.status} />}</span><span className="record-source" />
         <span className="record-users">{task ? <>{section !== "tasks" && <TaskProject task={task} />}<TaskAttribution task={task} visuals={visuals} /><TaskIssueLink url={task.github_issue_url} /><TaskReadiness task={task} /></> : <AttributionStack users={visuals.get(object.id)?.users ?? (visuals.get(object.metadata.created_by ?? "")?.users ?? []).map(user => ({ ...user, role: "created by" }))} />}</span>
-      </span><DescriptionSnippet description={object.description} /><time dateTime={groups && task ? task.due_at! : (object.metadata.created_at ?? "")}>{groups && task ? formatTaskDueDate(task.due_at, now) : created}</time>
+      </span><DescriptionSnippet description={object.description} />
+      {section === "tasks" && task ? <span className="task-row-timing">
+        <TaskEstimate object={object} />
+        <time dateTime={task.due_at || undefined} title={task.due_at ? new Date(task.due_at).toLocaleString() : undefined}>{formatTaskDueDate(task.due_at)}</time>
+      </span> : <time dateTime={object.metadata.created_at ?? ""}>{created}</time>}
     </div>;
   };
   const byId = new Map(objects.map(object => [object.id, object]));

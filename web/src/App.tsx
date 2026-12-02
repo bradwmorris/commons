@@ -9,7 +9,7 @@ import { StoredText } from "./StoredText";
 import { ResearchDetails, ResearchInputs, initialResearch, researchKinds } from "./Research";
 import { ConnectionId, ObjectId } from "./ObjectIdentity";
 import { AttributionStack, ObjectTypeBadge, TaskStatusBadge, userAttribution } from "./RecordVisuals";
-import { TaskAssignee, TaskIssueLink, TaskReadiness, taskOf } from "./TaskIdentity";
+import { TaskAssignee, TaskIssueLink, TaskReadiness, taskEstimate, taskOf } from "./TaskIdentity";
 import { projectPresentation } from "./taskProject";
 import { groupListByDateField } from "./taskDateGroups";
 import { ObjectReview } from "./ObjectReview";
@@ -100,7 +100,8 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
   const [loadedTitle, setLoadedTitle] = useState({ id: "", title: "" });
   const [loadedScope, setLoadedScope] = useState("");
   const [query, setQuery] = useState("");
-  const [sort, setSort] = useState<Sort | "due_date">("recent");
+  const defaultSort = section === "tasks" ? "due_date" : "recent";
+  const [sort, setSort] = useState<Sort | "due_date">(defaultSort);
   const [project, setProject] = useState("");
   const [showDone, setShowDone] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -128,7 +129,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
     if (window.location.pathname === "/") navigate("/objects", true);
     return () => window.removeEventListener("popstate", sync);
   }, [identity.overlay_inventory]);
-  useEffect(() => { setQuery(""); setSort("recent"); setProject(""); setCreateOpen(false); }, [section]);
+  useEffect(() => { setQuery(""); setSort(defaultSort); setProject(""); setCreateOpen(false); }, [section, defaultSort]);
   useEffect(() => {
     let active = true;
     void api.users().then(items => { if (active) { setUsers(items.filter(u => u.active)); setHistoricalUsers(items); } }).catch(cause => { if (active) setError(message(cause)); });
@@ -250,7 +251,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
   useLayoutEffect(() => {
     if (!loaded || artifactId) return;
     const scroller = page.current!.closest<HTMLElement>(".detail-page")!;
-    const disclosures = () => [...scroller.querySelectorAll("details")];
+    const disclosures = () => [...scroller.querySelectorAll<HTMLDetailsElement>("details:not(.related-traces)")];
     const label = (element: HTMLDetailsElement) => element.querySelector("summary")?.textContent ?? "";
     const previous = readingPositions.get(id);
     if (previous) {
@@ -340,6 +341,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
       <Property label="Status"><TaskStatusBadge status={taskOf(object).status} /></Property>
       <Property label="Assigned to"><TaskAssignee task={taskOf(object)} visuals={visuals} /></Property>
       <Property label="Due">{text(object.fields.due_at) ? <time dateTime={text(object.fields.due_at)}>{new Date(text(object.fields.due_at)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}</time> : "Not recorded"}</Property>
+      <Property label="Est. time">{taskEstimate(object) ?? "Not estimated"}</Property>
       <Property label="Priority">{text(object.fields.priority) ? titleCase(text(object.fields.priority)) : "Not set"}</Property>
       <Property label="Project">{text(object.fields.project) || "Not set"}</Property>
       <Property label="Work type">{object.fields.work_kind === "code" ? "Code / repository change" : "General"}</Property>
@@ -365,7 +367,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
       {error && <p role="alert">{error}</p>}
     </div></CreateModal>}
     <RelatedGroups object={object} connections={relatedConnections} visuals={detailVisuals} />
-    <FocusedObjectGraph objectId={id} objectTitle={object.title} refreshKey={object.revision + refreshKey} />
+    <FocusedObjectGraph objectId={id} objectTitle={object.title} refreshKey={object.revision + refreshKey} hideTraces />
   </div></div>;
 }
 
@@ -373,7 +375,23 @@ function RecordAttribution({ object, visuals }: { object: Endpoint; visuals: Rea
   return <AttributionStack users={visuals.get(object.id)?.users ?? visuals.get(object.metadata?.created_by ?? "")?.users ?? []} />;
 }
 function RelatedGroups({ object, connections, visuals }: { object: RecordObject; connections: RelatedConnection[]; visuals: ReadonlyMap<string, ObjectVisual> }) {
-  return <Section title={`Connections (${connections.length})`}><div className="connections related-object-list">{connections.map(connection => <RelatedObject key={connection.id} connection={connection} currentId={object.id} visuals={visuals} />)}</div>{!connections.length && <p className="muted">No connections.</p>}</Section>;
+  const otherConnections: RelatedConnection[] = [];
+  const traces: RelatedConnection[] = [];
+  for (const connection of connections) {
+    const endpoint = connection.from_id === object.id ? connection.to_object : connection.from_object;
+    (endpoint.kind === "trace" ? traces : otherConnections).push(connection);
+  }
+  const renderRow = (connection: RelatedConnection) => <RelatedObject key={connection.id} connection={connection} currentId={object.id} visuals={visuals} />;
+  return <>
+    <Section title={`Connections (${otherConnections.length})`}>
+      <div className="connections related-object-list">{otherConnections.map(renderRow)}</div>
+      {!otherConnections.length && <p className="muted">No connections.</p>}
+    </Section>
+    {traces.length > 0 && <details className="detail-section detail-disclosure related-traces">
+      <summary>Traces</summary>
+      <div className="connections related-object-list">{traces.map(renderRow)}</div>
+    </details>}
+  </>;
 }
 
 function RelatedObject({ connection, currentId, visuals }: { connection: RelatedConnection; currentId: string; visuals: ReadonlyMap<string, ObjectVisual> }) {
