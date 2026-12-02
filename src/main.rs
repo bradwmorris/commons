@@ -44,6 +44,7 @@ struct App {
     protected_demo_user: Option<Uuid>,
     local_user: Option<Uuid>,
     installation_name: String,
+    task_schedule_timezone: Option<chrono_tz::Tz>,
     theme: String,
     appearance_css: String,
     overlay_inventory: overlay_inventory::Inventory,
@@ -62,6 +63,9 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     if overlay_inventory::can_browse(&a) && app.overlay_inventory.enabled() {
         identity["overlay_inventory"] = json!(true);
     }
+    if let Some(timezone) = app.task_schedule_timezone {
+        identity["task_schedule_timezone"] = json!(timezone.name());
+    }
     Ok(Json(identity))
 }
 async fn contract(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
@@ -78,7 +82,8 @@ async fn contract(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
  "operations":[{"op":"create_object","required":["local_ref","kind","title","description","fields"],"optional":["body"]},{"op":"ensure_task","required":["local_ref","title","description","fields"],"optional":["body"]},{"op":"update_object","required":["object_id","expected_revision"],"optional":["title","description","body","fields"],"fields_mode":"partial merge; null removes an optional key"},{"op":"complete_review","required":["object_id","expected_revision"],"semantics":"Complete review of a pending Object without requiring other edits."},{"op":"delete_object","required":["object_id","expected_revision","acknowledge_owned_content_deletion"],"semantics":"Remove ordinary Object content and owned evidence, retain ID tombstone and deletion audit; independent linked Objects survive. Threads use their owner/admin managed deletion endpoint."},{"op":"save_artifact","required":["object_id","expected_revision","artifact"]},{"op":"append_artifact","required":["object_id","expected_revision","body"]},{"op":"create_connection","required":["kind","explanation"],"endpoints":"from_id/to_id for Objects, or from/to_user_id, from/to_artifact_id, from/to_trace_id; exactly one endpoint on each side; expected endpoint revisions required for Objects/Users/Traces"},{"op":"update_connection","required":["connection_id","expected_revision","explanation"]},{"op":"delete_connection","required":["connection_id","expected_revision"]},{"op":"correct_attribution","required":["object_id","expected_revision","target_type","target_id","user_id","reason","evidence"],"optional":["on_behalf_of"]},{"op":"correct_evidence","required":["object_id","expected_revision","target_type","target_id","reason","representation"]}],
  "limits":{"object_tokens":500,"title_characters":200,"description_characters":600,"fields_bytes":16384,"provenance_bytes":8192,"operations":50,"artifact_bytes":16777216},
  "object_rules":{"description":"State explicitly what this record is, what it concerns and its purpose. Supporting detail belongs in body.","embedding":"One packet: title + description + body, including formatting and special tokens. No automatic splitting/truncation.","tokenizer_sha256":packet::TOKENIZER_SHA256},
- "task_required":["status","priority","owner_object_id","due_at","work_kind"],"task_optional":{"body":"Bounded brief; long detail belongs in Artifacts","project":"fields.project"},
+ "task_required":if app.task_schedule_timezone.is_some() { vec!["status","priority","owner_object_id","work_kind"] } else { vec!["status","priority","owner_object_id","due_at","work_kind"] },
+ "task_scheduling":app.task_schedule_timezone.map(|timezone| json!({"timezone":timezone.name(),"latest_due_date":atomic::task_due_limit(timezone).to_string(),"due_at":"Required for scheduled Tasks; omit for backlog. Clearing due_at requires setting status to backlog in the same write."})), "task_optional":{"body":"Bounded brief; long detail belongs in Artifacts","project":"fields.project"},
  "capture":{"contract_version":"commons.capture/1","submit":"POST /api/capture","write_kind":"thread","list":"GET /api/threads","read":"GET /api/threads/{id}","traces":"GET /api/traces","native_trace_export":"GET /api/traces/{id}/otlp","native_trace_kind":"opentelemetry","readership":"all_authenticated_in_this_installation","default":"off; API access does not enable capture"},
  "connection_kinds":["involves","about","related_to","depends_on","derived_from","themed"],"guidance":"Read current revisions, validate authorized writes, retain key/body for retries, read back changes. Ordinary Users responses never include authentication secrets. Traces are separate from Objects. DSPy is not part of Commons."}),
     ))
@@ -382,6 +387,11 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         protected_demo_user,
         local_user,
         installation_name,
+        task_schedule_timezone: env::var("COMMONS_TASK_SCHEDULE_TIMEZONE")
+            .ok()
+            .filter(|value| !value.is_empty())
+            .map(|value| value.parse::<chrono_tz::Tz>())
+            .transpose()?,
         theme,
         appearance_css,
         model: retrieval::Model::configured()?,

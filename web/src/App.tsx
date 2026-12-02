@@ -12,6 +12,7 @@ import { AttributionStack, ObjectTypeBadge, TaskStatusBadge, userAttribution } f
 import { TaskAssignee, TaskIssueLink, TaskReadiness, taskEstimate, taskOf } from "./TaskIdentity";
 import { projectPresentation } from "./taskProject";
 import { groupListByDateField } from "./taskDateGroups";
+import { beyondTaskDueLimit, compareBacklog, taskDeadline, taskDueLimit } from "./taskScheduling";
 import { ObjectReview } from "./ObjectReview";
 import { RecordList } from "./RecordList";
 import { TaskBoard } from "./TaskBoard";
@@ -178,8 +179,17 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
   const scopedObjects = loadedScope === scope ? objects : [];
   const projects = [...new Set(scopedObjects.filter(object => object.kind === "task").map(object => text(object.fields.project) || "_none"))].sort();
   const items = section === "tasks" ? scopedObjects.filter(object => (!project || (text(object.fields.project) || "_none") === project) && (showDone || object.fields.status !== "done")) : scopedObjects;
-  const groups = section === "tasks" && sort === "due_date" ? groupListByDateField(items.map(taskOf), "due_at", now, Intl.DateTimeFormat().resolvedOptions().timeZone, showDone) : null;
-  const count = section === "users" ? displayUsers.filter(u => `${u.title} ${u.user_kind}`.toLowerCase().includes(query.toLowerCase())).length : section !== "tasks" ? (loadedScope === scope ? collectionTotal : 0) : groups ? groups.reduce((sum, group) => sum + group.tasks.length, 0) : items.length;
+  const scheduleTimezone = identity.task_schedule_timezone;
+  const dueLimit = scheduleTimezone ? taskDueLimit(now, scheduleTimezone) : null;
+  const backlog = section === "tasks" && dueLimit && scheduleTimezone ? items.filter(object => {
+    if (object.fields.status === "done") return false;
+    const due = text(object.fields.due_at);
+    return object.fields.status === "backlog" || !due || beyondTaskDueLimit(new Date(due), dueLimit, scheduleTimezone);
+  }).sort(compareBacklog) : null;
+  const backlogIds = new Set(backlog?.map(object => object.id));
+  const scheduled = backlog ? items.filter(object => !backlogIds.has(object.id)) : items;
+  const groups = section === "tasks" && sort === "due_date" ? groupListByDateField(scheduled.map(taskOf), "due_at", now, Intl.DateTimeFormat().resolvedOptions().timeZone, showDone) : null;
+  const count = section === "users" ? displayUsers.filter(u => `${u.title} ${u.user_kind}`.toLowerCase().includes(query.toLowerCase())).length : section !== "tasks" ? (loadedScope === scope ? collectionTotal : 0) : groups ? groups.reduce((sum, group) => sum + group.tasks.length, backlog?.length ?? 0) : items.length;
   async function loadMore() {
     const controller = collectionAbort.current;
     if (nextPage === null || loadingMore || !controller || controller.signal.aborted || loadedScope !== scope) return;
@@ -199,6 +209,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
   async function changeTaskStatus(task: Readonly<RecordObject>, status: TaskStatus, blockedReason?: string) {
     if (!writable) throw new Error("Read-only access cannot move Tasks.");
     const fields: Fields = { status };
+    if (scheduleTimezone && status === "backlog") fields.due_at = null;
     if (status === "blocked") {
       if (!blockedReason?.trim()) throw new Error("A blocked reason is required.");
       fields.blocked_reason = blockedReason.trim();
@@ -232,18 +243,19 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
       {collection && writable && section !== "users" && <button className="collection-new" onClick={() => setCreateOpen(true)} aria-label={`New ${canChooseKind ? "object" : newKind}`}><span aria-hidden="true">＋</span> New</button>}
     </header>
     {(error || unavailableView) && <div className="error-banner"><div>{unavailableView && <span role="status">This view is unavailable. Showing the list. </span>}{error && <span role="alert">{error}</span>}</div>{error && <button aria-label="Dismiss error" onClick={() => setError("")}>×</button>}</div>}
-    <div className="workspace">{section === "inventory" ? <OverlayInventory refreshKey={refreshKey} /> : section === "publishing" ? <iframe className="publishing-frame" title="Publishing calendar" src={`${publishingCalendarUrl}/#embed`} /> : section === "schema" ? <SchemaWorkspace id={id} refreshKey={refreshKey} /> : section === "users" ? id ? <UserDetail id={id} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : <UserList users={displayUsers} query={query} sort={sort} /> : section === "threads" || section === "traces" ? <ConversationWorkspace section={section} id={id} identity={identity} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : section === "access" ? <Access identity={identity} users={users} refreshKey={refreshKey} onUsersChanged={() => setRefreshKey(value => value + 1)} /> : section === "connections" ? id ? <ConnectionDetail id={id} refreshKey={refreshKey} visuals={visuals} onLoaded={setLoadedTitle} /> : <ConnectionGraphWorkspace refreshKey={refreshKey} /> : id ? <section className="detail-page" key={`${id}:${artifactId}`}><ObjectDetail id={id} artifactId={artifactId} readingPositions={readingPositions.current} onLoaded={setLoadedTitle} writable={writable} users={users} displayUsers={displayUsers} visuals={visuals} refreshKey={refreshKey} /></section> : board ? <TaskBoard objects={items} visuals={visuals} loading={loading || loadedScope !== scope && !error} loadError={error} writable={writable} showDone={showDone} now={now} changeStatus={changeTaskStatus} reload={() => setRefreshKey(value => value + 1)} /> : <RecordList objects={items} groups={groups} visuals={visuals} section={section} now={now} loading={loading || loadedScope !== scope && !error} error={error} query={query}>{nextPage !== null && loadedScope === scope && <div className="collection-pagination"><span>{items.length} of {collectionTotal} records loaded</span><button className="secondary" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more records"}</button></div>}</RecordList>}</div></section>
+    <div className="workspace">{section === "inventory" ? <OverlayInventory refreshKey={refreshKey} /> : section === "publishing" ? <iframe className="publishing-frame" title="Publishing calendar" src={`${publishingCalendarUrl}/#embed`} /> : section === "schema" ? <SchemaWorkspace id={id} refreshKey={refreshKey} /> : section === "users" ? id ? <UserDetail id={id} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : <UserList users={displayUsers} query={query} sort={sort} /> : section === "threads" || section === "traces" ? <ConversationWorkspace section={section} id={id} identity={identity} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : section === "access" ? <Access identity={identity} users={users} refreshKey={refreshKey} onUsersChanged={() => setRefreshKey(value => value + 1)} /> : section === "connections" ? id ? <ConnectionDetail id={id} refreshKey={refreshKey} visuals={visuals} onLoaded={setLoadedTitle} /> : <ConnectionGraphWorkspace refreshKey={refreshKey} /> : id ? <section className="detail-page" key={`${id}:${artifactId}`}><ObjectDetail id={id} artifactId={artifactId} readingPositions={readingPositions.current} onLoaded={setLoadedTitle} writable={writable} users={users} displayUsers={displayUsers} visuals={visuals} refreshKey={refreshKey} scheduleTimezone={scheduleTimezone} /></section> : board ? <TaskBoard objects={scheduled} backlogEnabled={backlog !== null} visuals={visuals} loading={loading || loadedScope !== scope && !error} loadError={error} writable={writable} showDone={showDone} now={now} changeStatus={changeTaskStatus} reload={() => setRefreshKey(value => value + 1)}>{backlog && <RecordList objects={[]} groups={[]} backlog={backlog} visuals={visuals} section="tasks" now={now} loading={loading} error={error} query={query} backlogOnly />}</TaskBoard> : <RecordList objects={scheduled} backlog={backlog} groups={groups} visuals={visuals} section={section} now={now} loading={loading || loadedScope !== scope && !error} error={error} query={query}>{nextPage !== null && loadedScope === scope && <div className="collection-pagination"><span>{items.length} of {collectionTotal} records loaded</span><button className="secondary" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more records"}</button></div>}</RecordList>}</div></section>
     {createOpen && <NewObject initialKind={newKind} chooseKind={canChooseKind} users={users} identity={identity} onCancel={() => setCreateOpen(false)} onCreated={objectId => { setCreateOpen(false); navigate(objectPath(objectId)); }} />}
   </main>;
 }
 
 function NavButton({ section, active, compact, onClick }: { section: Section; active: boolean; compact: boolean; onClick: () => void }) { return <button className={active ? "nav-button active" : "nav-button"} aria-label={sections[section]} aria-current={active ? "page" : undefined} title={compact ? sections[section] : undefined} onClick={onClick}><span aria-hidden="true">{icons[section]}</span>{!compact && sections[section]}</button>; }
 
-function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, displayUsers: users, visuals, refreshKey }: { id: string; artifactId: string | null; readingPositions: Map<string, ReadingPosition>; onLoaded: (value: { id: string; title: string }) => void; writable: boolean; users: User[]; displayUsers: User[]; visuals: ReadonlyMap<string, ObjectVisual>; refreshKey: number }) {
+function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, displayUsers: users, visuals, refreshKey, scheduleTimezone }: { id: string; artifactId: string | null; readingPositions: Map<string, ReadingPosition>; onLoaded: (value: { id: string; title: string }) => void; writable: boolean; users: User[]; displayUsers: User[]; visuals: ReadonlyMap<string, ObjectVisual>; refreshKey: number; scheduleTimezone?: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [scheduling, setScheduling] = useState(false);
   const deleteRequest = useRef<{ revision: number; key: string } | null>(null);
   const [error, setError] = useState("");
   const page = useRef<HTMLDivElement>(null);
@@ -316,6 +328,13 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
   }
   const editable = writable && writableKinds.includes(object.kind as WritableKind);
   const isTask = object.kind === "task";
+  const taskIsBacklog = object.fields.status === "backlog";
+  async function saveSchedule(fields: Fields) {
+    setScheduling(true);
+    try { await save({ fields }); }
+    catch (cause) { setError(message(cause)); }
+    finally { setScheduling(false); }
+  }
   const label = isTask ? "Task" : object.kind === "note" ? "Note" : "Object";
   const markDirty = (field: string, value: boolean) => { if (value) dirty.current.add(field); else dirty.current.delete(field); };
   const reloadField = async (field: string) => { dirty.current.delete(field); await load(); };
@@ -345,7 +364,18 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
       <Property label="Priority">{text(object.fields.priority) ? titleCase(text(object.fields.priority)) : "Not set"}</Property>
       <Property label="Project">{text(object.fields.project) || "Not set"}</Property>
       <Property label="Work type">{object.fields.work_kind === "code" ? "Code / repository change" : "General"}</Property>
-    </div></section> : researchKinds.includes(object.kind) ? <ResearchDetails detail={detail} editable={editable} onSaved={load} onDirty={value => markDirty("research", value)} /> : null}
+    </div>{scheduleTimezone && editable && object.fields.status !== "done" && <form className="task-schedule-form" onSubmit={event => {
+      event.preventDefault();
+      try {
+        const due_at = taskDeadline(new FormData(event.currentTarget).get("due_at"), scheduleTimezone);
+        void saveSchedule(taskIsBacklog ? { status: "todo", due_at } : { due_at });
+      } catch (cause) { setError(message(cause)); }
+    }}>
+      <label>Due date &amp; time (local time)<input name="due_at" type="datetime-local" required /></label>
+      <button className="secondary" disabled={scheduling}>{taskIsBacklog ? "Schedule task" : "Save due date"}</button>
+      {!taskIsBacklog && <button type="button" className="secondary" disabled={scheduling} onClick={() => void saveSchedule({ status: "backlog", due_at: null, blocked_reason: null })}>Move to Backlog</button>}
+      <label>Priority<select aria-label="Task priority" disabled={scheduling} value={text(object.fields.priority)} onChange={event => void saveSchedule({ priority: event.target.value })}>{["low", "medium", "high"].map(value => <option key={value} value={value}>{titleCase(value)}</option>)}</select></label>
+    </form>}</section> : researchKinds.includes(object.kind) ? <ResearchDetails detail={detail} editable={editable} onSaved={load} onDirty={value => markDirty("research", value)} /> : null}
     {editor("description", `${label} description`, "detail-body-editor", true)}
     {!isTask && <Section title="Body">{editor("body", "Body", "note-content-editor", true)}</Section>}
     {isTask && <><Section title="Brief">{editor("body", "Task body", "detail-body-editor task-brief-editor", true)}</Section><details className="task-metadata detail-disclosure"><summary>More details</summary><div className="properties-grid">
@@ -410,11 +440,12 @@ function ConnectionDetail({ id, refreshKey, visuals, onLoaded }: { id: string; r
 function NewObject({ initialKind, chooseKind, users, identity, onCancel, onCreated }: { initialKind: WritableKind; chooseKind: boolean; users: User[]; identity: Identity; onCancel: () => void; onCreated: (id: string) => void }) {
   const [kind, setKind] = useState(initialKind); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
   const [research, setResearch] = useState(() => initialResearch(initialKind));
+  const [backlog, setBacklog] = useState(false);
   const pending = useRef<{ signature: string; key: string } | null>(null);
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setBusy(true); setError(""); const data = new FormData(event.currentTarget);
     try {
-      const fields: Fields = kind === "task" ? { status: "todo", priority: String(data.get("priority")), owner_object_id: String(data.get("owner_object_id")), due_at: new Date(String(data.get("due_at"))).toISOString(), work_kind: String(data.get("work_kind")), project: String(data.get("project") || "") || null, agent_suitable: data.get("agent_suitable") === "on" } : kind === "note" ? { content_format: String(data.get("content_format")), intent: String(data.get("intent")) } : kind === "entity" ? { entity_kind: String(data.get("entity_kind") || "other") } : {};
+      const fields: Fields = kind === "task" ? { status: backlog ? "backlog" : "todo", priority: String(data.get("priority")), owner_object_id: String(data.get("owner_object_id")), ...(backlog ? {} : { due_at: taskDeadline(data.get("due_at"), identity.task_schedule_timezone) }), work_kind: String(data.get("work_kind")), project: String(data.get("project") || "") || null, agent_suitable: data.get("agent_suitable") === "on" } : kind === "note" ? { content_format: String(data.get("content_format")), intent: String(data.get("intent")) } : kind === "entity" ? { entity_kind: String(data.get("entity_kind") || "other") } : {};
       if (kind === "task" && String(data.get("github_issue_url")).trim()) fields.github_issue_url = String(data.get("github_issue_url")).trim();
 
       if (["source", "theme", "event"].includes(kind)) { for (const key of Object.keys(fields)) delete fields[key]; Object.assign(fields, research); }
@@ -427,7 +458,7 @@ function NewObject({ initialKind, chooseKind, users, identity, onCancel, onCreat
   return <CreateModal title={`New ${kind}`} onClose={onCancel}><form className={`create-form ${kind === "task" ? "task-create-form" : "typed-create-form"}`} onSubmit={submit}>
     <input className="create-title" name="title" required maxLength={200} autoFocus placeholder={`${titleCase(kind)} title`} aria-label="Title" />
     <textarea className="create-body" name="description" rows={5} maxLength={600} required placeholder="State plainly what this record is and what it concerns." aria-label="Description" />
-    {kind === "task" && <div className="task-fields"><label>Assigned to<select name="owner_object_id" required defaultValue={identity.id}>{users.map(user => <option key={user.id} value={user.id}>{user.title}</option>)}</select></label><label>Project<input name="project" maxLength={64} pattern="[A-Za-z][A-Za-z0-9-]{0,63}" placeholder="Project name (optional)" /></label><label>Due date &amp; time (required; local time)<input name="due_at" type="datetime-local" required /></label><label>Work kind<select name="work_kind"><option value="general">general</option><option value="code">code</option></select></label><label>Priority<select name="priority" defaultValue="medium">{["low", "medium", "high"].map(priority => <option key={priority}>{priority}</option>)}</select></label><label>GitHub Issue (optional)<input name="github_issue_url" type="url" pattern={issuePattern} placeholder="https://github.com/owner/repo/issues/1" /></label><label>Brief (required before doing)<textarea name="body" placeholder="Outcome, acceptance, next action, and any inputs or blockers" /></label></div>}
+    {kind === "task" && <div className="task-fields"><label>Assigned to<select name="owner_object_id" required defaultValue={identity.id}>{users.map(user => <option key={user.id} value={user.id}>{user.title}</option>)}</select></label><label>Project<input name="project" maxLength={64} pattern="[A-Za-z][A-Za-z0-9-]{0,63}" placeholder="Project name (optional)" /></label>{identity.task_schedule_timezone && <label>Scheduling<select value={backlog ? "backlog" : "scheduled"} onChange={event => { setBacklog(event.target.value === "backlog"); setError(""); }}><option value="scheduled">Due within one month</option><option value="backlog">Backlog</option></select></label>}{!backlog && <label>Due date &amp; time (required; local time)<input name="due_at" type="datetime-local" required /></label>}<label>Work kind<select name="work_kind"><option value="general">general</option><option value="code">code</option></select></label><label>Priority<select name="priority" defaultValue="medium">{["low", "medium", "high"].map(priority => <option key={priority}>{priority}</option>)}</select></label><label>GitHub Issue (optional)<input name="github_issue_url" type="url" pattern={issuePattern} placeholder="https://github.com/owner/repo/issues/1" /></label><label>Brief (required before doing)<textarea name="body" placeholder="Outcome, acceptance, next action, and any inputs or blockers" /></label></div>}
     {["source", "theme", "event"].includes(kind) && <ResearchInputs kind={kind} fields={research} change={setResearch} />}
     {kind === "entity" && <Field label="Kind"><input name="entity_kind" placeholder="organization" /></Field>}
     {kind === "note" && <div className="task-fields"><label>Intent<select name="intent"><option>idea</option><option>fact</option></select></label><label>Format<select name="content_format"><option value="markdown">Markdown</option><option value="plain_text">Plain text</option></select></label></div>}
