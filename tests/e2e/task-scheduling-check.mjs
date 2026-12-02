@@ -20,11 +20,7 @@ try {
   const lastDay = new Date(cutoff + "T12:00:00Z");
   lastDay.setUTCDate(lastDay.getUTCDate() + 1);
   const late = lastDay.toISOString().slice(0, 10);
-  const offsetAt = day => {
-    const date = new Date(day + "T01:00:00Z");
-    const zone = new Intl.DateTimeFormat("en", { timeZone: timezone, timeZoneName: "longOffset" }).formatToParts(date);
-    return zone.find(part => part.type === "timeZoneName").value.slice(3);
-  };
+  const fromSydney = value => page.evaluate(local => new Date(local).toISOString(), value);
   const apply = operations => page.request.post(origin + "/api/apply", {
     headers, data: { contract_version: "commons/0.1", idempotency_key: crypto.randomUUID(), operations },
   });
@@ -32,9 +28,9 @@ try {
     op: "create_object", local_ref: "new", kind: "task", title, description: "Synthetic scheduled task.",
     fields: { owner_object_id: me.id, status: "todo", work_kind: "general", priority: "low", ...fields },
   });
-  expect((await apply([create("Too late", { due_at: late + "T00:00:00" + offsetAt(late) })])).status()).toBe(422);
+  expect((await apply([create("Too late", { due_at: await fromSydney(late + "T00:00:00") })])).status()).toBe(422);
   expect((await apply([create("Missing date", {})])).status()).toBe(422);
-  const boundary = cutoff + "T23:59:00" + offsetAt(cutoff);
+  const boundary = await fromSydney(cutoff + "T23:59:00");
   expect((await apply([create("Task horizon boundary", { due_at: boundary })])).status()).toBe(200);
   expect((await apply([create("Dated backlog", { status: "backlog", due_at: boundary })])).status()).toBe(422);
   expect((await apply([create("Task horizon low", { status: "backlog" })])).status()).toBe(200);

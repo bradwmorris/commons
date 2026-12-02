@@ -328,7 +328,7 @@ pub async fn validate(
                 if !fields["due_at"].is_null() && !unchanged_schedule {
                     return Err(invalid("Backlog Tasks must have no due date"));
                 }
-            } else if !(status == "done" && unchanged_date) && !retained_missing_due {
+            } else if !(retained_missing_due || status == "done" && unchanged_date) {
                 let due = chrono::DateTime::parse_from_rfc3339(text(fields, "due_at")?)
                     .map_err(|_| invalid("timestamp must be RFC3339"))?;
                 let limit = task_due_limit(timezone);
