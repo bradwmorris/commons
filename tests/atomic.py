@@ -148,6 +148,51 @@ class AtomicAcceptance(unittest.TestCase):
             _,v=self.c.call('retrieve?q=Syntheticdeletionneedle&scope=all&neighbours=0');self.assertNotIn(oid,[o['id'] for o in v['context']['objects']])
             _,v=self.c.call('objects/'+survivor);self.assertEqual(v['object']['body'],'Independent surviving record.')
 
+    def test_external_message_timeline_and_original_file(self):
+        import base64
+        marker = uuid.uuid4().hex
+        thread, message, attachment = (str(uuid.uuid4()) for _ in range(3))
+        recipient = {'address': marker + '@example.org', 'role': 'cc'}
+        communication = dict(sender={'name':'Sam Example', 'address':'sam@example.org'},
+                              recipients=[recipient], subject='Design review', direction='inbound')
+        original = b'<html>opaque synthetic original</html>\x00\xff'
+        artifact = dict(media_type='application/octet-stream', metadata={'original_media_type':'message/rfc822'},
+                        file_base64=base64.b64encode(original).decode(), expected_size_bytes=len(original))
+        item = dict(id=message, source_item_id='first', position=100, kind='message', role='human',
+                    body='Original text\n東京', communication=communication, artifact_ids=[attachment])
+        payload = dict(contract_version='commons.capture/1', batch_id='first', chat_id=thread,
+                       title='Synthetic correspondence', source=dict(provider='email', namespace='synthetic', thread_id=thread),
+                       coverage=dict(status='partial', messages='visible', tools='none', attachments='complete', history='none'),
+                       items=[item], attachments=[dict(id=attachment, artifact=artifact)])
+        self.assertEqual(self.c.call('contract')[1]['capture']['communication_version'], 1)
+        bad = dict(item, speaker_id=self.c.call('me')[1]['id'])
+        self.assertEqual(self.c.call('capture', dict(payload, items=[bad]))[0], 422)
+        self.assertEqual(self.c.call('capture', dict(payload, attachments=[
+            dict(id=attachment, artifact=dict(artifact, media_type='text/html'))]))[0], 422)
+        code, saved = self.c.call('capture', payload)
+        self.assertEqual(code, 200, saved)
+        self.assertEqual(self.c.call('capture', payload), (code, saved))
+        path = 'communications?participant=' + marker.upper() + '&channel='
+        self.assertEqual(self.c.call(path+'sms')[1]['items'], [])
+        self.assertEqual(self.c.call(path+'unknown')[0], 422)
+        code, result = self.c.call(path+'email')
+        self.assertEqual(code, 200, result)
+        self.assertEqual([entry['id'] for entry in result['items']], [message])
+        self.assertEqual(result['items'][0]['item_index'], 0)
+        _, read = self.c.call('threads/' + thread)
+        self.assertEqual(read['items'][0]['body'], item['body'])
+        self.assertIsNone(read['items'][0]['speaker_id'])
+        self.assertEqual(read['items'][0]['communication']['recipients'][0]['address'], recipient['address'])
+        with self.c.opener.open(self.c.base + '/api/artifacts/' + attachment + '/content') as response:
+            self.assertEqual(response.headers['Content-Type'], 'application/octet-stream')
+            self.assertEqual(response.headers['Content-Disposition'], 'attachment')
+            self.assertEqual(response.read(), original)
+        deletion = dict(expected_revision=saved['revision'], acknowledge_managed_copy_deletion=True)
+        self.assertEqual(self.c.call('threads/' + thread + '/delete', deletion)[0], 200)
+        self.assertEqual(self.c.call(path+'email')[1]['items'], [])
+        self.assertEqual(self.c.call('artifacts/' + attachment + '/content')[0], 410)
+        self.assertEqual(self.c.call('capture', payload)[0], 410)
+
     def test_captured_body_search_exact_windows_append_correction_and_delete(self):
         scope_fixture=self.create(title='Exactscopeisolationneedle')
         _,isolated=self.c.call('retrieve?q=Exactscopeisolationneedle&scope=threads&neighbours=0');self.assertEqual(isolated['primary_count'],0)

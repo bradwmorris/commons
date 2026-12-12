@@ -224,3 +224,46 @@ Object references from its Traces, deduplicated by Object and relationship kind.
 ### Thread participants
 
 Thread collections return a distinct `participants` array with User IDs, names, kinds and current avatar URLs. Both collection avatars and Thread relationship references include recorded speakers, linked Run actors, and active `involves` Connections to Users in either direction. Multiple humans and agents are supported; repeated appearances are deduplicated. Historical archived User identities remain attributable. The upload credential owner is not automatically treated as a participant, and missing speaker IDs are not guessed. Later captured speakers join the same participant set. These explicit references do not manufacture authored Connections.
+
+## External communications
+
+Check for `capture.communication_version: 1` on the authenticated contract.
+A Thread uses source provider `email`, `whatsapp`, `imessage` or `sms`, an
+account-specific namespace and a stable source thread ID. A human message
+can supply this optional `communication` field alongside its verbatim body.
+
+```json
+{
+  "sender": {"address": "sam@example.org", "name": "Sam Example"},
+  "recipients": [{"address": "review@example.org", "role": "cc"}],
+  "subject": "Design review",
+  "reply_to": "previous-source-item-id",
+  "direction": "inbound"
+}
+```
+
+Only the sender and each contact's nonempty address are required.
+Addresses and names accept up to 512 UTF-8 bytes each without control characters.
+Up to 500 recipients can carry roles `to`, `cc`, `bcc` or `member`.
+The subject limit is 4096 bytes and the reply reference limit is 300 bytes.
+Direction is `inbound` or `outbound`. Omit `speaker_id` and `model`.
+These labels remain unverified evidence on the immutable item. They do not
+create accounts or establish that two addresses refer to the same person.
+Every authenticated reader can see all supplied fields, including BCC.
+
+For a download-only original, e.g. an email or audio recording, supply
+`file_base64` (standard base64, 1 byte to 16 MiB decoded) in the Thread
+attachment's `artifact` with `media_type` set to `application/octet-stream`,
+`capture_outcome` set to `complete`, no body or image bytes and optional
+`metadata.original_media_type`. Supplied expected size must match. The server
+disables semantic indexing and returns original bytes as an attachment.
+Preserve gaps explicitly for unsupported or oversized originals.
+
+Threads → Communications shows newest source timestamps first with missing
+timestamps labelled by receipt time. `GET /api/communications` accepts optional
+`channel`, `participant` (case-insensitive sender or recipient name/address
+substring, 512 bytes), `limit` (1–100, default 50) and nonnegative `offset`.
+Each entry includes an original preview of up to 240 characters and a zero-based
+`item_index` for opening the full Thread page. Follow `next_offset` until null.
+Only messages with this metadata appear. The full original and any corrections
+remain visible together in the Thread.
