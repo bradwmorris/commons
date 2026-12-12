@@ -1,5 +1,6 @@
 //! Supplied visible interactions, not an agent runtime or a claim of verified authorship.
 use super::*;
+pub mod communication;
 
 pub const CONTRACT: &str = "commons.capture/1";
 
@@ -50,6 +51,8 @@ struct Item {
     speaker_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     model: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    communication: Option<communication::Communication>,
     source_created_at: Option<String>,
     body: String,
     tool_name: Option<String>,
@@ -195,6 +198,9 @@ pub async fn submit(
         (&input.batch_id, 200),
     ] {
         bounded(v, l)?;
+    }
+    for item in &input.items {
+        communication::validate(&input.source.provider, item)?;
     }
     if !["complete", "partial", "failed", "empty"].contains(&input.coverage.status.as_str())
         || input.coverage.gaps.len() > 50

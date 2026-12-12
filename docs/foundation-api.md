@@ -57,6 +57,7 @@ Paths below are relative to the configured origin.
 | POST `/api/retrieval/rebuild` | Admin session/Origin, configured model required; resets derived work, returns rebuilding/keyword-only state |
 | POST `/api/apply` | Atomic authorised mutations with validation, revisions and receipt |
 | POST `/api/capture` | Separate `commons.capture/1` envelope; `thread` write scope, not automatic client capture |
+| GET `/api/communications?channel=email&limit=50&offset=0` | [External message timeline](connect/capture.md#external-communications), optional participant filter |
 | GET `/api/threads` | Paged current Threads |
 | GET `/api/threads/{id}?limit=50&offset=0` | Thread and ordered observable items |
 | GET `/api/threads/{id}/relationships` | Existing links and bounded Trace references |
@@ -327,7 +328,7 @@ unrelated Source fields. Storage success does not prove remote completeness.
 
 Accepted Artifact keys are `kind,title,body,uri,media_type,language,capture_outcome,
 capture_reason,expected_size_bytes,semantic_indexing_enabled,metadata,
-supersedes_artifact_id,captured_at,image_base64`.
+supersedes_artifact_id,captured_at,image_base64`. Thread files additionally accept `file_base64` for download-only octet streams (see [external communications](connect/capture.md#external-communications)).
 Default kind is other, MIME text/plain, outcome complete, indexing enabled and
 metadata empty. A complete text capture requires stored text. Incomplete,
 unavailable, paywalled, disallowed, too_large or unsupported captures require a

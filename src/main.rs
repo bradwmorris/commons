@@ -84,7 +84,7 @@ async fn contract(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
  "object_rules":{"description":"State explicitly what this record is, what it concerns and its purpose. Supporting detail belongs in body.","embedding":"One packet: title + description + body, including formatting and special tokens. No automatic splitting/truncation.","tokenizer_sha256":packet::TOKENIZER_SHA256},
  "task_required":if app.task_schedule_timezone.is_some() { vec!["status","priority","owner_object_id","work_kind"] } else { vec!["status","priority","owner_object_id","due_at","work_kind"] },
  "task_scheduling":app.task_schedule_timezone.map(|timezone| json!({"timezone":timezone.name(),"latest_due_date":atomic::task_due_limit(timezone).to_string(),"due_at":"Required for scheduled Tasks; omit for backlog. Clearing due_at requires setting status to backlog in the same write."})), "task_optional":{"body":"Bounded brief; long detail belongs in Artifacts","project":"fields.project"},
- "capture":{"contract_version":"commons.capture/1","submit":"POST /api/capture","write_kind":"thread","list":"GET /api/threads","read":"GET /api/threads/{id}","traces":"GET /api/traces","native_trace_export":"GET /api/traces/{id}/otlp","native_trace_kind":"opentelemetry","readership":"all_authenticated_in_this_installation","default":"off; API access does not enable capture"},
+ "capture":{"contract_version":"commons.capture/1","communication_version":1,"file_base64":true,"file_max_bytes":16777216,"file_media_type":"application/octet-stream","communications":"GET /api/communications","submit":"POST /api/capture","write_kind":"thread","list":"GET /api/threads","read":"GET /api/threads/{id}","traces":"GET /api/traces","native_trace_export":"GET /api/traces/{id}/otlp","native_trace_kind":"opentelemetry","readership":"all_authenticated_in_this_installation","default":"off; API access does not enable capture"},
  "connection_kinds":["involves","about","related_to","depends_on","derived_from","themed"],"guidance":"Read current revisions, validate authorized writes, retain key/body for retries, read back changes. Ordinary Users responses never include authentication secrets. Traces are separate from Objects. DSPy is not part of Commons."}),
     ))
 }
@@ -427,6 +427,10 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/api/tokens/{id}/revoke", post(revoke))
         .route("/api/schema", get(atomic::schema_snapshot))
         .route("/api/users/{id}", get(collections::user))
+        .route(
+            "/api/communications",
+            get(conversations::communication::timeline),
+        )
         .route("/api/threads", get(conversations::list_chats))
         .route("/api/threads/{id}", get(conversations::read_chat))
         .route(

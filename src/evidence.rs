@@ -21,6 +21,7 @@ pub struct ArtifactInput {
     pub supersedes_artifact_id: Option<Uuid>,
     pub captured_at: Option<String>,
     pub image_base64: Option<String>,
+    pub file_base64: Option<String>,
 }
 impl Default for ArtifactInput {
     fn default() -> Self {
@@ -39,6 +40,7 @@ impl Default for ArtifactInput {
             supersedes_artifact_id: None,
             captured_at: None,
             image_base64: None,
+            file_base64: None,
         }
     }
 }
@@ -106,7 +108,41 @@ pub async fn insert(
             "incomplete captures require a reason; complete captures have no reason",
         ));
     }
-    let binary = if let Some(encoded) = &input.image_base64 {
+    // Opaque Thread files have no preview. Restrict the stored MIME type to
+    // octet-stream so untrusted originals cannot execute under the app origin.
+    let binary = if let Some(encoded) = input.file_base64.take() {
+        if input.body.is_some()
+            || input.image_base64.is_some()
+            || input.capture_outcome != "complete"
+            || input.media_type.as_deref() != Some("application/octet-stream")
+            || input.semantic_indexing_enabled
+            || !sqlx::query_scalar::<_, bool>("SELECT kind='thread' FROM objects WHERE id=$1")
+                .bind(object_id)
+                .fetch_one(&mut **tx)
+                .await?
+        {
+            return Err(invalid(
+                "Opaque files require complete octet-stream Thread capture without text or image data",
+            ));
+        }
+        let bytes = blocking::run(move || {
+            let bytes = base64::engine::general_purpose::STANDARD
+                .decode(encoded)
+                .map_err(|_| invalid("invalid file base64"))?;
+            if bytes.is_empty() || bytes.len() > TEXT_LIMIT {
+                return Err(invalid("file must be nonempty and no larger than 16 MiB"));
+            }
+            Ok(bytes)
+        })
+        .await?;
+        if input
+            .expected_size_bytes
+            .is_some_and(|n| n != bytes.len() as i64)
+        {
+            return Err(invalid("file size does not match supplied size"));
+        }
+        Some((bytes, None, None))
+    } else if let Some(encoded) = &input.image_base64 {
         if input.body.as_ref().is_some_and(|s| !s.is_empty())
             || input.capture_outcome != "complete"
             || input.semantic_indexing_enabled
@@ -144,7 +180,11 @@ pub async fn insert(
                 if u64::from(decoded.width()) * u64::from(decoded.height()) > 24_000_000 {
                     return Err(invalid("image exceeds 24 megapixels"));
                 }
-                Ok((bytes, decoded.width() as i32, decoded.height() as i32))
+                Ok((
+                    bytes,
+                    Some(decoded.width() as i32),
+                    Some(decoded.height() as i32),
+                ))
             })
             .await?,
         )
@@ -261,6 +301,18 @@ pub async fn download(
         ));
     }
     let media: Option<String> = row.get("media_type");
+    if bytes.is_some() && media.as_deref() == Some("application/octet-stream") {
+        return Ok((
+            [
+                (header::CONTENT_TYPE, "application/octet-stream"),
+                (header::CONTENT_DISPOSITION, "attachment"),
+                (header::CACHE_CONTROL, "private, no-store"),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            bytes.unwrap_or_default(),
+        )
+            .into_response());
+    }
     // Never serve untrusted HTML/SVG as active content.
     let content_type = if bytes.is_some() {
         media.as_deref().unwrap()
