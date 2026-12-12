@@ -1,10 +1,13 @@
 # Commons
 
-Shared context and capabilities for your organisation's agents.
+Commons is a self-hosted workspace where your team and its AI agents can share
+knowledge, track tasks, and find the evidence behind decisions. What one agent
+learns can help the next. Your organisation owns the records and controls access.
 
-Commons gives people and external agents a shared place to save useful knowledge,
-track work, and find it again. Your organisation owns the records and decides who
-can read and change them.
+[See how Commons works](https://commons-knowledge.mintlify.site/) ·
+[Try Commons on Linux with Docker](https://commons-knowledge.mintlify.site/setup)
+
+![Agents use MCP and the Rust API to search, read, and write shared knowledge in PostgreSQL. An optional overlay holds skills, tools, and workflows.](docs/site/images/components-v4/shared-context-capabilities-v4.png)
 
 It runs as a standalone Rust API, React UI and PostgreSQL database. Agents bring
 their own reasoning and execution environment; Commons needs no model keys,
