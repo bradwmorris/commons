@@ -10,7 +10,7 @@ DESCRIPTION = (
     "The server counts the whole formatted title+description+body with the pinned tokenizer (maximum500 tokens); "
     "oversize writes are rejected without saving. Never silently truncate/split/rewrite. Long material belongs in linked Artifacts. "
     "When saving useful knowledge, search relevant existing Objects and add justified specific Connections; no fixed link quota. "
-    "Task creation requires fields.status, priority, owner_object_id (active User), due_at and work_kind; "
+    "Task creation requires fields.status, priority, owner_object_id (active User) and work_kind. Check the installation contract for due_at and backlog rules; "
     "Source requires source_kind; Theme requires slug; Event starts_at should be supplied when known with matching starts_at_precision (year/month/day/instant); omit both when genuinely unknown. Never invent occurrence dates. "
     "Read current revisions first. Object fields are a PARTIAL merge; omitted keys/body/provenance remain unchanged; null removes an optional field. "
     "Use exact typed Connection endpoints/direction and a specific explanation. Creating links advances Object revisions; read back results. "
@@ -24,7 +24,7 @@ TASK_FIELDS = {
     "status": {"type": "string", "enum": ["backlog", "todo", "doing", "review", "done", "blocked"]},
     "priority": {"type": "string", "enum": ["low", "medium", "high"]},
     "owner_object_id": {**UUID_SCHEMA, "description": "Active dedicated User ID, not an Object or Entity."},
-    "due_at": string("Required RFC3339 deadline with timezone; do not invent it."),
+    "due_at": string("RFC3339 deadline with timezone when required by the installation; omit for undated backlog where supported."),
     "work_kind": {"type": "string", "enum": ["general", "code"]},
     "completed_at": {"type": ["string", "null"]}, "agent_suitable": {"type": ["boolean", "null"]},
     "blocked_reason": {"type": ["string", "null"]}, "project": {"type": ["string", "null"], "description": "Short project slug in fields.project, not a Project line in body."},

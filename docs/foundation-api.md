@@ -279,6 +279,19 @@ Replace placeholders from the selected installation and agreed deadline before
 validation. Commons neither creates GitHub Issues nor verifies their existence/state.
 This is not synchronisation or agent dispatch.
 
+### Optional one-month task scheduling
+
+An installation can set `COMMONS_TASK_SCHEDULE_TIMEZONE` to an IANA timezone
+such as `Australia/Sydney`. Its authenticated contract exposes `task_scheduling`
+with that timezone and the inclusive latest due date. At the end of a long month,
+the limit is the last day of the following month.
+
+Create later work with `status: "backlog"` and omit `due_at`. To park a task,
+update `status: "backlog"` and `due_at: null` together. To schedule it, set an
+active status and RFC3339 deadline together. The standard legacy import behavior
+and unchanged historical dates remain supported. The Tasks list and board show
+a collapsed, priority-ordered Backlog when this option is enabled.
+
 ## Retry identity and attribution
 
 Generic write receipts are scoped to authenticated **credential**, key and complete

@@ -71,6 +71,7 @@ services:
       DATABASE_URL_FILE: /run/secrets/app_url
       COMMONS_ORIGIN: ${COMMONS_ORIGIN:?Run scripts/dev-compose-config and source .commons/compose/config}
       COMMONS_LOCAL_USER: ${COMMONS_LOCAL_USER:-}
+      COMMONS_TASK_SCHEDULE_TIMEZONE: ${COMMONS_TASK_SCHEDULE_TIMEZONE:-}
       COMMONS_INSTALLATION_NAME: ${COMMONS_INSTALLATION_NAME:-Commons}
       COMMONS_APPEARANCE: ${COMMONS_APPEARANCE:-}
       COMMONS_THEME: ${COMMONS_THEME:-charcoal}

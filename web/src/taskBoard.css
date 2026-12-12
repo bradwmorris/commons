@@ -59,3 +59,10 @@
   .task-board-columns { grid-auto-columns: minmax(245px, 80vw); }
 }
 @media (prefers-reduced-motion: reduce) { .task-board-card { transition: none; } }
+
+.board-backlog { max-height: 45%; overflow: auto; flex: 0 0 auto; padding-inline: 12px; }
+.task-backlog { border-top: 1px solid var(--line); margin-top: 1rem; }
+.task-backlog > summary { cursor: pointer; padding: .8rem; font-weight: 600; }
+.task-backlog > summary span { margin-left: .5rem; font-weight: 400; }
+.task-schedule-form { display: flex; flex-wrap: wrap; align-items: end; gap: .5rem; margin-top: .75rem; }
+.task-schedule-form label { display: grid; gap: .25rem; }

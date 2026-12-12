@@ -121,6 +121,11 @@ def verify(args):
                 command(inventory_test, dict(env, COMMONS_TEST_INVENTORY_MODE=mode))
             report['checks'].append('overlay inventory browser, auth, empty entries, and wrong-installation denial')
 
+            values['COMMONS_TASK_SCHEDULE_TIMEZONE'] = 'Australia/Sydney'
+            compose('up', '-d', '--no-deps', '--force-recreate', '--wait', 'app')
+            command(['node', 'tests/e2e/task-scheduling-check.mjs'], env)
+            report['checks'].append('configured Task scheduling horizon and collapsed Backlog browser flow')
+
             command(['cargo', 'test', '--locked'])
             command(['uv', 'run', '--locked', 'python', '-B', '-m', 'unittest', 'discover', '-s', 'integrations/mcp/tests', '-v'])
             command(['uv', 'run', '--locked', 'python', '-B', '-m', 'unittest', 'discover', '-s', 'tools/tests', '-v'])

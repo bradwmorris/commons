@@ -62,7 +62,7 @@ export function TaskIssueLink({ url, showLabel = false }: { url: string | null; 
 }
 
 export function TaskReadiness({ task, showComplete = false }: { task: Task; showComplete?: boolean }) {
-  const missing = [!task.owner_object_id && "assignee", !task.due_at && "due date", !task.body?.trim() && "brief"].filter(Boolean);
+  const missing = [!task.owner_object_id && "assignee", !task.due_at && task.status !== "backlog" && task.status !== "done" && "due date", !task.body?.trim() && "brief"].filter(Boolean);
   return missing.length ? <span className="task-readiness" title={`Before execution, add ${missing.join(", ")}`}>Needs {missing.join(", ")}</span> : showComplete ? <span>Details supplied; check brief and dependencies</span> : null;
 }
 

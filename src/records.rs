@@ -1,6 +1,11 @@
 //! Corrections retain exact originals in changes; ordinary bodies stay atomic.
 use super::*;
-pub async fn correct(tx: &mut atomic::Tx<'_>, a: &Actor, op: &Value) -> Result<Value> {
+pub async fn correct(
+    tx: &mut atomic::Tx<'_>,
+    a: &Actor,
+    op: &Value,
+    task_schedule_timezone: Option<chrono_tz::Tz>,
+) -> Result<Value> {
     let uid = |k: &str| -> Result<Uuid> {
         Uuid::parse_str(op[k].as_str().ok_or_else(|| invalid("UUID required"))?)
             .map_err(|_| invalid("invalid UUID"))
@@ -41,7 +46,15 @@ pub async fn correct(tx: &mut atomic::Tx<'_>, a: &Actor, op: &Value) -> Result<V
             .as_str()
             .or(old["body"].as_str())
             .unwrap();
-        atomic::validate(tx, &kind, title, desc, body, &old["fields"], Some(&old)).await?;
+        atomic::validate(
+            tx,
+            &kind,
+            [title, desc, body],
+            &old["fields"],
+            Some(&old),
+            task_schedule_timezone,
+        )
+        .await?;
         sqlx::query("UPDATE objects SET title=$2,description=$3,body=$4 WHERE id=$1")
             .bind(oid)
             .bind(title)
