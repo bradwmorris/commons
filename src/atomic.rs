@@ -1081,7 +1081,7 @@ fn validate_locator(value: &Value, body: &str, quote: Option<&str>) -> Result<()
         }
         _ => unreachable!(),
     }
-    if !body.contains(quote) {
+    if quote.is_some_and(|quote| !body.contains(quote)) {
         return Err(invalid("excerpt must occur verbatim in original evidence"));
     }
     Ok(())
