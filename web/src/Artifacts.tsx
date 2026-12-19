@@ -9,7 +9,7 @@ export function artifactTitle(item: Artifact | ArtifactSummary) {
   return item.title || [item.metadata.title, item.metadata.filename, item.metadata.original_filename].find(value => typeof value === "string" && value.trim()) as string || "Caller-supplied evidence";
 }
 
-export function Artifacts({ object, artifacts, artifactId, editable, onSaved, onDirty }: { object: RecordObject; artifacts: ArtifactSummary[]; artifactId?: string | null; editable: boolean; onSaved: () => Promise<void>; onDirty: (dirty: boolean) => void }) {
+export function Artifacts({ atomicNotes, object, artifacts, artifactId, editable, onSaved, onDirty }: { atomicNotes: boolean; object: RecordObject; artifacts: ArtifactSummary[]; artifactId?: string | null; editable: boolean; onSaved: () => Promise<void>; onDirty: (dirty: boolean) => void }) {
   const [selected, setSelected] = useState<string | null>(artifactId ?? null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState("");
@@ -81,7 +81,7 @@ export function Artifacts({ object, artifacts, artifactId, editable, onSaved, on
       <p className="muted">{superseded.has(artifact.id) ? "Historical version" : "Current version"} · {artifact.capture_outcome} · {artifact.size_bytes.toLocaleString()} bytes</p>
       {artifact.capture_reason && <p role="status">Capture limitation: {artifact.capture_reason}</p>}
       {!artifact.semantic_indexing_enabled && <p className="muted">Indexing disabled. Image viewing does not imply image understanding.</p>}
-      {artifact.media_type?.startsWith("image/") ? <RecordImage key={artifact.id} className="artifact-image" src={`/api/artifacts/${artifact.id}/content`} alt={artifact.title ?? "Research image"} /> : artifact.body === null ? <p className="muted">Original content not stored. Reference: {artifact.uri || "not supplied"}</p> : excerptId ? <ExcerptBody key={`${artifact.id}:${excerptId}`} artifact={artifact} noteId={excerptId} /> : <StoredText key={artifact.id} body={artifact.body} format={artifact.media_type} />}
+      {artifact.media_type?.startsWith("image/") ? <RecordImage key={artifact.id} className="artifact-image" src={`/api/artifacts/${artifact.id}/content`} alt={artifact.title ?? "Research image"} /> : artifact.body === null ? <p className="muted">Original content not stored. Reference: {artifact.uri || "not supplied"}</p> : excerptId ? <ExcerptBody atomicNotes={atomicNotes} key={`${artifact.id}:${excerptId}`} artifact={artifact} noteId={excerptId} /> : <StoredText key={artifact.id} body={artifact.body} format={artifact.media_type} />}
       <div className="create-actions">{(artifact.body !== null || artifact.media_type?.startsWith("image/")) && <a download href={`/api/artifacts/${artifact.id}/content`}>Download original</a>}{artifact.body !== null && <button onClick={() => { void navigator.clipboard.writeText(artifact.body!).then(() => setNotice("Copied exact document text.")).catch(() => setError("Clipboard unavailable; use Download original.")); }}>Copy text</button>}{editable && artifact.body !== null && !superseded.has(artifact.id) && artifact.kind === "research_notes" && <button onClick={() => begin(artifact)}>Edit document</button>}</div>
       <details className="detail-disclosure"><summary>Evidence metadata</summary><dl><dt>SHA-256</dt><dd>{artifact.sha256}</dd><dt>Artifact ID</dt><dd>{artifact.id}</dd><dt>Capture date</dt><dd>{artifact.captured_at ?? "Not supplied"}</dd><dt>Document key</dt><dd>{String(artifact.metadata.document_key ?? "Not supplied")}</dd></dl><pre className="source-text-preview">{JSON.stringify(artifact.metadata, null, 2)}</pre></details>
     </article>}
@@ -90,7 +90,7 @@ export function Artifacts({ object, artifacts, artifactId, editable, onSaved, on
   </div>;
 }
 
-function ExcerptBody({ artifact, noteId }: { artifact: Artifact; noteId: string }) {
+function ExcerptBody({ atomicNotes, artifact, noteId }: { atomicNotes: boolean; artifact: Artifact; noteId: string }) {
   const [note, setNote] = useState<RecordObject | null>(null);
   const [error, setError] = useState("");
   const mark = useRef<HTMLElement>(null);
@@ -103,8 +103,8 @@ function ExcerptBody({ artifact, noteId }: { artifact: Artifact; noteId: string 
   const locator = note?.fields.source_locator;
   const characters = Array.from(artifact.body ?? "");
   const offsets = locator && typeof locator === "object" && !Array.isArray(locator) && locator.kind === "text_offset" && typeof locator.start === "number" && typeof locator.end === "number" ? { start: locator.start, end: locator.end } : null;
-  const valid = note?.kind === "note" && note.fields.source_artifact_id === artifact.id && offsets && Number.isInteger(offsets.start) && Number.isInteger(offsets.end) && offsets.start >= 0 && offsets.end > offsets.start && offsets.end <= characters.length && characters.slice(offsets.start, offsets.end).join("") === note.fields.content;
-  return <><p className="muted">{valid ? "Exact excerpt highlighted in original text; Markdown syntax is preserved." : error ? `Excerpt unavailable: ${error}` : note ? "No supported matching locator; showing the original without a highlight." : "Loading excerpt locator…"} {note && <a href={objectPath(note.id)} onClick={event => interceptNavigation(event, objectPath(note.id))}>Return to {note.title}</a>}</p>
+  const valid = note?.kind === "note" && note.fields.source_artifact_id === artifact.id && offsets && Number.isInteger(offsets.start) && Number.isInteger(offsets.end) && offsets.start >= 0 && offsets.end > offsets.start && offsets.end <= characters.length && (atomicNotes || characters.slice(offsets.start, offsets.end).join("") === note.body);
+  return <><p className="muted">{valid ? "Original passage highlighted in the source text." : error ? `Excerpt unavailable: ${error}` : note ? "No supported matching locator; showing the original without a highlight." : "Loading excerpt locator…"} {note && <a href={objectPath(note.id)} onClick={event => interceptNavigation(event, objectPath(note.id))}>Return to {note.title}</a>}</p>
     {valid && offsets ? <pre className="source-text-preview stored-text">{characters.slice(0, offsets.start).join("")}<mark ref={mark} className="excerpt-highlight">{characters.slice(offsets.start, offsets.end).join("")}</mark>{characters.slice(offsets.end).join("")}</pre> : <StoredText body={artifact.body ?? ""} format={artifact.media_type} />}
   </>;
 }

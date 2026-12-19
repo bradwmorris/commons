@@ -212,8 +212,16 @@ body. A failed, inconclusive or unapproved review leaves the Object in the Inbox
   before doing. Optional `project` is a short slug in `fields.project`, not a
   parsed body line; also `agent_suitable,blocked_reason,completed_at,github_issue_url`.
 - Note accepts `happened_at,intent,content_format,source_artifact_id,source_locator`.
-  Intent is idea/excerpt/fact/insight/question; format is plain_text/markdown.
-  A new text-offset excerpt must match the original Artifact exactly.
+  By default intent is idea/excerpt/fact/insight/question; format is plain_text/markdown.
+  By default a new text-offset excerpt must match the original Artifact exactly.
+  Set `COMMONS_ATOMIC_NOTES=true` on the app to require a nonblank body
+  and an explicit `original` (Idea) or `excerpt` (Excerpt) for new Notes.
+  Check `note_rules` in the contract and `atomic_notes` in the signed-in identity.
+  An Excerpt requires a stored source Artifact and locator. Unicode offsets
+  refer to the original passage even when the Note body includes an introduction.
+  The UI verifies a unique passage before saving and highlights it in the reader.
+  Existing classifications are preserved on ordinary edits. Unclassified and
+  other legacy Notes remain in All. No migration or backfill is needed.
 - Entity accepts `entity_kind,image_url`; no category membership fields.
 - Source requires supported `source_kind`; optional `canonical_uri,byline,publisher,
   published_at,published_at_precision,last_accessed_at,original_language,

@@ -155,7 +155,7 @@ pub async fn validate(
     [title, description, body]: [&str; 3],
     fields: &Value,
     previous: Option<&Value>,
-    task_schedule_timezone: Option<chrono_tz::Tz>,
+    app: &App,
 ) -> Result<()> {
     if !KINDS.contains(&kind) || kind == "thread" {
         return Err(invalid("Unsupported writable kind; Threads use capture"));
@@ -318,7 +318,7 @@ pub async fn validate(
                 .as_ref()
                 .is_some_and(|l| l["imported"] == true && l["due_at"].is_null())
             && previous.is_some_and(|old| old["fields"]["due_at"].is_null());
-        if let Some(timezone) = task_schedule_timezone {
+        if let Some(timezone) = app.task_schedule_timezone {
             let status = text(fields, "status")?;
             let unchanged_date =
                 previous.is_some_and(|old| old["fields"]["due_at"] == fields["due_at"]);
@@ -407,7 +407,17 @@ pub async fn validate(
         }
     }
     if kind == "note" {
-        if let Some(intent) = fields["intent"].as_str()
+        if app.atomic_notes {
+            let retained = previous.is_some_and(|old| old["fields"]["intent"] == fields["intent"]);
+            if !retained && !matches!(fields["intent"].as_str(), Some("original" | "excerpt")) {
+                return Err(invalid("Choose Idea (original) or Excerpt for this Note"));
+            }
+            if body.trim().is_empty()
+                && !previous.is_some_and(|old| retained && old["body"] == body)
+            {
+                return Err(invalid("Note body required"));
+            }
+        } else if let Some(intent) = fields["intent"].as_str()
             && !["idea", "excerpt", "fact", "insight", "question"].contains(&intent)
         {
             return Err(invalid("invalid Note intent"));
@@ -435,7 +445,11 @@ pub async fn validate(
                 if body.is_empty() {
                     return Err(invalid("Excerpt body required"));
                 }
-                validate_locator(&fields["source_locator"], &original, body)?;
+                validate_locator(
+                    &fields["source_locator"],
+                    &original,
+                    (!app.atomic_notes).then_some(body),
+                )?;
             }
         } else if !fields["source_artifact_id"].is_null() || !fields["source_locator"].is_null() {
             return Err(invalid("Only excerpts carry source evidence locators"));
@@ -627,15 +641,7 @@ pub async fn apply(
                         .await?;
                     if let Some(old)=sqlx::query_scalar::<_,Uuid>("SELECT id FROM objects WHERE kind='task' AND lower(fields->>'github_issue_url')=$1 AND COALESCE(provenance->>'historical_only','false')<>'true' AND provenance->>'deleted_at' IS NULL").bind(url).fetch_optional(&mut *tx).await?{refs.insert(local.into(),json!(old));continue;}
                 }
-                validate(
-                    &mut tx,
-                    kind,
-                    [title, desc, body],
-                    f,
-                    None,
-                    app.task_schedule_timezone,
-                )
-                .await?;
+                validate(&mut tx, kind, [title, desc, body], f, None, &app).await?;
                 let oid = Uuid::new_v4();
                 sqlx::query("INSERT INTO objects(id,kind,title,description,body,fields,metadata) VALUES($1,$2,$3,$4,$5,$6,jsonb_build_object('created_by',$7::uuid,'updated_by',$7::uuid,'created_at',now(),'updated_at',now()))").bind(oid).bind(kind).bind(title).bind(desc).bind(body).bind(f).bind(a.id).execute(&mut *tx).await?;
                 audit(&mut tx, &a, oid, 1, "create_object").await?;
@@ -664,7 +670,7 @@ pub async fn apply(
                     [title, desc, body],
                     &fields,
                     Some(&old),
-                    app.task_schedule_timezone,
+                    &app,
                 )
                 .await?;
                 snapshot_before(&mut tx, &a, &old).await?;
@@ -833,7 +839,7 @@ pub async fn apply(
                 changes.push(attribution::correct(&mut tx, &a, op).await?);
             }
             "correct_evidence" => {
-                changes.push(records::correct(&mut tx, &a, op, app.task_schedule_timezone).await?);
+                changes.push(records::correct(&mut tx, &a, op, &app).await?);
             }
             _ => {
                 return Err(invalid(
@@ -1008,7 +1014,7 @@ fn event_time(value: &Value, precision: &Value) -> Result<Option<(i64, u32)>> {
     )))
 }
 
-fn validate_locator(value: &Value, body: &str, quote: &str) -> Result<()> {
+fn validate_locator(value: &Value, body: &str, quote: Option<&str>) -> Result<()> {
     let map = value
         .as_object()
         .ok_or_else(|| invalid("source_locator must be an object"))?;
@@ -1039,12 +1045,13 @@ fn validate_locator(value: &Value, body: &str, quote: &str) -> Result<()> {
             if start < 0
                 || end <= start
                 || end as usize > body.chars().count()
-                || body
-                    .chars()
-                    .skip(start as usize)
-                    .take((end - start) as usize)
-                    .collect::<String>()
-                    != quote
+                || quote.is_some_and(|quote| {
+                    body.chars()
+                        .skip(start as usize)
+                        .take((end - start) as usize)
+                        .collect::<String>()
+                        != quote
+                })
             {
                 return Err(invalid(
                     "text offsets must select the exact excerpt (Unicode characters)",
@@ -1074,7 +1081,7 @@ fn validate_locator(value: &Value, body: &str, quote: &str) -> Result<()> {
         }
         _ => unreachable!(),
     }
-    if !body.contains(quote) {
+    if quote.is_some_and(|quote| !body.contains(quote)) {
         return Err(invalid("excerpt must occur verbatim in original evidence"));
     }
     Ok(())

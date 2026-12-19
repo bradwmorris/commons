@@ -32,10 +32,10 @@ TASK_FIELDS = {
 }
 OTHER_FIELDS = {
     "happened_at": {"type": ["string", "null"]},
-    "intent": {"type": "string", "enum": ["idea", "excerpt", "fact", "insight", "question"]},
+    "intent": {"type": "string", "enum": ["idea", "excerpt", "fact", "insight", "question", "original"], "description": "When note_rules is enabled use original or excerpt. Otherwise use idea, excerpt, fact, insight or question."},
     "content_format": {"type": "string", "enum": ["plain_text", "markdown", "plain"], "description": "Use plain_text or markdown for new Notes; plain is an accepted legacy alias when editing existing Notes."},
     "source_artifact_id": UUID_SCHEMA,
-    "source_locator": {"type": "object", "description": "Excerpt locator, e.g. kind=text_offset,start,end in Unicode characters; body must equal original exactly."},
+    "source_locator": {"type": "object", "description": "Excerpt locator, e.g. kind=text_offset,start,end in Unicode characters; check note_rules for original passage requirements."},
     "entity_kind": string(), "image_url": string(),
     "source_kind": {"type": "string", "enum": ["article", "paper", "podcast_episode", "video", "book", "report", "document", "dataset", "web_page", "social_post", "other"]},
     "canonical_uri": string(), "byline": string(), "publisher": string(),
