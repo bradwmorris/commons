@@ -1,6 +1,6 @@
 # Integration API — `commons/0.1`
 
-This reference describes the **schema 13 candidate source**, not deployment or full
+This reference describes the **schema 14 candidate source**, not deployment or full
 release acceptance. Use [agent integration](agent-integration.md) for the adopter
 journey, [MCP setup](connect/mcp.md) for packaging, and [the schema contract](atomic-schema.md)
 for physical storage. The three Python tools call this same authenticated API.
@@ -58,8 +58,8 @@ Paths below are relative to the configured origin.
 | POST `/api/apply` | Atomic authorised mutations with validation, revisions and receipt |
 | POST `/api/capture` | Separate `commons.capture/1` envelope; `thread` write scope, not automatic client capture |
 | GET `/api/communications?channel=email&limit=50&offset=0` | [External message timeline](connect/capture.md#external-communications), optional participant filter |
-| GET `/api/threads` | Paged current Threads |
-| GET `/api/threads/{id}?limit=50&offset=0` | Thread and ordered observable items |
+| GET `/api/threads` | Paged conversation traces with original source IDs |
+| GET `/api/threads/{id}?limit=50&offset=0` | Conversation and ordered spans. Each item includes its original position and an optional `paired_span` with stable ID and zero-based result index. Tool pairs require one call followed by one result with the same conversation, turn and call ID |
 | GET `/api/threads/{id}/relationships` | Existing links and bounded Trace references |
 | GET `/api/threads/{id}/text?expected_revision=2&offset=0&limit=1000` | Exact bounded conversation-search projection; 409 on stale revision |
 | POST `/api/threads/{id}/delete` | Owner or admin session, `thread` scope; `{expected_revision,acknowledge_managed_copy_deletion:true}` |
@@ -448,3 +448,9 @@ Deletion removes current title/description/body/fields/provenance content, owned
 Incident Connections retain their IDs/endpoints with a neutral explanation and revised link revision; their saved explanation snapshots are scrubbed. Independent connected Objects, Users and Traces are not deleted or edited. An independent excerpt Note may retain its own content but becomes ineligible for retrieval when its original Artifact is deleted. Registered managed capture copies cannot be deleted with this operation: use their source Thread lifecycle. Deletion audit/history is deliberately readable by authenticated installation members; it contains tombstone information rather than removed original content.
 
 Threads continue to use `POST /api/threads/{id}/delete`: `thread` scope, owner or admin session, current revision and explicit managed-copy acknowledgement. This separate endpoint removes the managed conversation/evidence/linked execution closure described in [capture](connect/capture.md). It is not `/api/apply`, has no generic write receipt, and clients must reconcile a lost response via reads rather than assume retry success. Traces are not ordinary Objects and have no standalone generic deletion operation; affected Traces are erased through that managed Thread lifecycle. Ordinary Object deletion does not erase independent Trace payloads that mention it.
+
+`GET /api/spans?q=...&limit=5&offset=0` searches current visible conversation
+spans for a literal substring, ignoring case. Optional `object_id` scopes the
+search to one conversation. Limits range from 1 to 10 and offsets from 0 to
+1000000. Each hit has a span ID, conversation ID, revision, excerpt, browser
+path and exact thread read arguments. Follow `next_offset` until null.

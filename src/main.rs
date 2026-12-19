@@ -439,6 +439,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         )
         .route("/api/threads/{id}/text", get(retrieval::thread_text))
         .route("/api/threads/{id}/delete", post(conversations::delete_chat))
+        .route("/api/spans", get(retrieval::search_spans))
         .route("/api/traces", get(conversations::list_runs))
         .route("/api/traces/{id}", get(conversations::read_run))
         .route("/api/traces/{id}/otlp", get(telemetry::download))

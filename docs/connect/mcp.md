@@ -257,7 +257,15 @@ The schema12 candidate adds `commons_write` operation `delete_object` for ordina
 
 The schema12 deletion/conversation-search package is version **0.1.5**. Build and install its exact reviewed wheel when updating an existing local installation; a force reinstall of the same version can reuse an older cached local wheel. Verify fresh tool discovery and the live schema after installation.
 
-In schema 13, use `commons_read` with `resource=objects`, `review_state=inbox`
+In schema 13 or later, use `commons_read` with `resource=objects`, `review_state=inbox`
 and a bounded `limit` to select pending Objects and their revisions. Use
 `commons_write` with `complete_review` after review. The connector can still
-connect to schema 10–12 servers. The Inbox requires schema 13.
+connect to schema 10–12 servers. The Inbox requires at least schema 13.
+
+For one result per matching conversation span, call `commons_search` with
+`scope="spans"` and a literal query. The case-insensitive search covers the
+current visible text of messages, tool calls, results and logs. It works
+without embeddings. Pass an optional conversation UUID in `object_id`.
+Follow `next_offset` until null. Open a hit with its `read` arguments and
+check the conversation revision and span ID before quoting it. Re-run the
+search if the conversation changed. The browser path opens the exact row.

@@ -1,8 +1,24 @@
 # Schema and knowledge model
 
-This describes the **schema 13 working-tree candidate**, not a deployed or fully
+This describes the **schema 14 working-tree candidate**, not a deployed or fully
 accepted release. The [implementation contract](atomic-schema.md) and installed
 `GET /api/schema` provide exact table/field detail.
+
+## Conversation traces
+
+Schema 14 adds two PostgreSQL views over existing rows. The Traces landing
+page shows conversations. Existing links to `/runs` and `/traces?view=communications` still work.
+
+- `conversation_traces` exposes one current conversation per ID, including the
+  source ID, provider, title, update time, import flag and capture coverage.
+- `conversation_spans` exposes stable event IDs and source positions. Order by
+  `conversation_id, position, id`. A position may be sparse. The execution ID
+  is optional. Execution-only telemetry stays in its original stream.
+
+Both views use the caller's database privileges. The API separately checks
+authentication. Neither view copies evidence. Existing Thread rows still own
+links, corrections and deletion. The migration leaves them in place so older
+links resolve. Upgrade the MCP client alongside the server for schema 14.
 
 ## Objects, evidence and identities
 

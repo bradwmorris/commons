@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Schema-10 lifecycle acceptance; owns only randomly named fictional installations."""
+"""Schema-14 lifecycle acceptance; owns only randomly named fictional installations."""
 import argparse
 import base64
 import hashlib
@@ -193,10 +193,14 @@ def main():
                 compose(directory, 'up', '-d', '--wait', '--no-build', '--pull', 'never', 'app')
             a, b = login(first), login(second)
             assert a.request('objects')['objects'] == b.request('objects')['objects'] == []
-            assert a.request('health')['schema_version'] == 13
+            assert a.request('health')['schema_version'] == 14
             assert a.request('me')['id'] != b.request('me')['id']
-            assert len({v['table'] for v in a.request('schema')['columns']}) == 10
-            passed('two empty schema10 installs; independent users/secrets, repeated init preserves secrets')
+            expected = {'objects', 'users', 'credentials', 'artifacts', 'changes', 'connections',
+                        'request_receipts', 'traces', 'trace_items', 'chunks',
+                        'conversation_traces', 'conversation_spans'}
+            for client in (a, b):
+                assert {v['table'] for v in client.request('schema')['columns']} == expected
+            passed('two empty schema14 installs; independent users/secrets, repeated init preserves secrets')
             # Fictional demo is explicit ordinary API writes in its own installation.
             demo_id = b.apply([create(title='Fictional demo workshop')])['local_refs']['new']
             assert a.request('objects')['objects'] == []

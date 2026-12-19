@@ -267,10 +267,22 @@ def retry(db, source, batch):
 
 def status(db):
     # Never print transcripts, tokens, provider namespaces or source paths.
+    batches = [dict(row) for row in db.execute(
+        "SELECT source,id,state,attempts,error,chat_id FROM batches ORDER BY ordinal")]
+    # A successful scan can still leave later deliveries stuck behind a
+    # terminal failure. Count only affected successors of the same source.
+    failed_sources = set()
+    blocked = 0
+    for batch in batches:
+        if batch["state"] == "failed":
+            failed_sources.add(batch["source"])
+        elif batch["state"] == "queued" and batch["source"] in failed_sources:
+            blocked += 1
     return {"sources": [dict(row) for row in db.execute(
         "SELECT id,enabled,deleted FROM sources ORDER BY id")],
-        "batches": [dict(row) for row in db.execute(
-            "SELECT source,id,state,attempts,error,chat_id FROM batches ORDER BY ordinal")],
+        "batches": batches,
+        "failed_sources": len(failed_sources),
+        "queued_behind_failure": blocked,
         "pending_bytes": db.execute(
             "SELECT COALESCE(sum(length(CAST(payload AS BLOB))),0) FROM batches").fetchone()[0]}
 

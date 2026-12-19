@@ -199,8 +199,9 @@ advertising automatic support. See [client interface evidence](clients.md).
 
 ### Thread and Run relationships
 
-The UI labels Chats as **Threads**; existing `/chats` URLs and capture contracts
-remain stable. Thread pages show authored Connections alongside supplied speakers,
+Open **Traces** to browse captures or visit `/runs` to
+inspect individual runs. Existing `/chats` and `/threads` URLs remain valid.
+Conversation pages show authored Connections alongside supplied speakers,
 parent thread, Runs, their actors and primary work. Run pages show actor, thread,
 primary object, consulted objects and parent/child Runs. Both have Connection maps.
 
@@ -267,3 +268,12 @@ Each entry includes an original preview of up to 240 characters and a zero-based
 `item_index` for opening the full Thread page. Follow `next_offset` until null.
 Only messages with this metadata appear. The full original and any corrections
 remain visible together in the Thread.
+
+Schema 14 accepts an optional `coverage.total_tokens` from 0 through
+9007199254740991. Supply only a reported count for the authorised trace.
+Omit it when unknown. For a count-only historical update use an administrator
+session with `history=true`, the existing source, `chat_id`, `expected_revision`,
+a stable batch ID, full coverage with the new total and no items, attachments
+or runs. Only the count changes. The server records the revision and audit
+event while preserving the conversation timestamp and previous coverage.
+Previously accepted retries return the original receipt.

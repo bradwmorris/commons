@@ -24,6 +24,14 @@ class Client:
 
 
 class ToolTests(unittest.IsolatedAsyncioTestCase):
+    async def test_span_pagination(self):
+        c = Client()
+        await search.execute(dict(query="failed", scope="spans", object_id=OID, offset=10), c)
+        self.assertEqual(c.calls, [("GET", "/api/spans", dict(q="failed", object_id=OID, offset=10), None)])
+        for extra in [dict(offset=2), dict(scope="spans", kind="thread")]:
+            with self.assertRaises(CommonsError):
+                await search.execute(dict(query="failed", **extra), c)
+
     async def test_exactly_three_transport_independent_modules(self):
         self.assertEqual([m.NAME for m in TOOLS], ["commons_search", "commons_read", "commons_write"])
         for module in TOOLS:

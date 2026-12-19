@@ -37,14 +37,6 @@ export function MessageHeader({ message }: { message: Communication }) {
   </div>;
 }
 
-export function ThreadViews({ communications }: { communications: boolean }) {
-  return <nav className="communication-nav" aria-label="Thread views">
-    {[["/threads", "All threads"], ["/threads?view=communications", "Communications"]].map(([path, title], i) =>
-      <a key={path} href={path} aria-current={communications === Boolean(i) ? "page" : undefined}
-         onClick={event => interceptNavigation(event, path)}>{title}</a>)}
-  </nav>;
-}
-
 export function Communications({ refreshKey }: { refreshKey: number }) {
   const [channel, setChannel] = useState("");
   const [input, setInput] = useState("");
@@ -64,7 +56,6 @@ export function Communications({ refreshKey }: { refreshKey: number }) {
     return () => controller.abort();
   }, [channel, participant, offset, refreshKey]);
   return <section className="list-view thread-list-view" aria-label="Communications">
-    <ThreadViews communications />
     <form className="communication-controls thread-search-form" onSubmit={event => {
       event.preventDefault(); setOffset(0); setParticipant(input.trim());
     }}>

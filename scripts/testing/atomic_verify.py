@@ -22,7 +22,7 @@ def verify(args):
     run_id = uuid.uuid4().hex
     results = ROOT / 'tests/e2e/results' / ('atomic-' + run_id)
     results.mkdir(parents=True)
-    report = {'status': 'failed', 'checks': [], 'cleanup': False, 'schema': 13}
+    report = {'status': 'failed', 'checks': [], 'cleanup': False, 'schema': 14}
     image = args.app_image or 'commons:verify-' + run_id
     def command(argv, env=None):
         subprocess.run(list(map(str, argv)), cwd=ROOT, env=env, check=True)
