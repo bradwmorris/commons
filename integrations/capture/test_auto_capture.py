@@ -110,6 +110,185 @@ class AdapterTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             auto.amp_turns({'id': 'other', 'messages': []}, SOURCE, START)
 
+    def test_codex_mismatched_source_and_missing_turn_fail_closed(self):
+        source = auto.source_for(CONFIG, 'codex', 'session')
+        with self.assertRaisesRegex(ValueError, 'identity mismatch'):
+            auto.codex_turns([{'type':'session_meta','payload':{'id':'other'}}], source, START)
+        with self.assertRaisesRegex(ValueError, 'turn identity'):
+            auto.codex_turns([{'type':'turn_context','payload':{}}], source, START)
+
+    def test_compressed_session_matches_plain_and_limits_decoded_size(self):
+        with tempfile.TemporaryDirectory() as d:
+            plain = Path(d) / 'session.jsonl'
+            plain.write_bytes(b'{"type":"session_meta","payload":{"id":"session"}}\n' * 10)
+            packed = plain.with_suffix('.jsonl.zst')
+            try:
+                from compression import zstd
+            except ImportError:
+                packed.touch()
+                with self.assertRaisesRegex(ValueError, 'Python 3.14'):
+                    auto.codex_rows(packed)
+                return
+            packed.write_bytes(zstd.compress(plain.read_bytes()))
+            self.assertEqual(auto.codex_rows(plain), auto.codex_rows(packed))
+            with patch.object(auto, 'MAX_SOURCE', packed.stat().st_size):
+                with self.assertRaisesRegex(ValueError, 'decoded'):
+                    auto.codex_rows(packed)
+            packed.write_bytes(packed.read_bytes()[:-1])
+            with self.assertRaisesRegex(ValueError, 'incomplete'):
+                auto.codex_rows(packed)
+
+    @patch.dict(auto.os.environ, {'COMMONS_CAPTURE_TOKEN_TOTALS': '1'})
+    def test_codex_token_snapshots_are_session_totals_and_respect_routing(self):
+        source = auto.source_for(CONFIG, 'codex', 'session')
+        def row(kind, **payload):
+            return {'timestamp': WHEN, 'type': kind, 'payload': payload}
+        def usage(n):
+            return row('event_msg', type='token_count', info={'total_token_usage': {'total_tokens': n}})
+        msg = row('response_item', type='message', role='user', content=[text('synthetic')])
+        rows = [row('turn_context', turn_id='one'), msg, usage(0)]
+        with tempfile.TemporaryDirectory() as d, outbox.database(Path(d) / 'state') as db:
+            initialize(db)
+            auto.route(db, source, 'one', 'business')
+            def latest():
+                auto.reconcile(db, source, auto.codex_turns(rows, source, START - 1))
+                return json.loads(db.execute('SELECT payload FROM batches ORDER BY ordinal DESC LIMIT 1').fetchone()[0])
+            self.assertEqual(latest()['coverage']['total_tokens'], 0)
+            rows.extend([usage(14), usage(32), usage(None), usage(True), usage(-1), usage(2**53)])
+            self.assertEqual(latest()['coverage']['total_tokens'], 32)
+            self.assertEqual(latest()['items'], [])
+            self.assertEqual(db.execute('SELECT count(*) FROM batches').fetchone()[0], 2)
+            rows.extend([row('turn_context', turn_id='two'), msg, usage(99)])
+            auto.route(db, source, 'two', 'personal')
+            self.assertNotIn('total_tokens', latest()['coverage'])
+            self.assertEqual(latest()['items'], [])
+            # A truncated source must not make the previous exclusion invisible.
+            del rows[-3:]
+            self.assertNotIn('total_tokens', latest()['coverage'])
+
+    def test_codex_usage_opt_in_and_last_batch(self):
+        source = auto.source_for(CONFIG, 'codex', 'session')
+        entries = [auto.item(source, str(i), 'one', i, 'message', 'human', 'synthetic', WHEN)
+                   for i in range(51)]
+        turns = [dict(id='one', started=START, items=entries, gaps=[], total_tokens=123)]
+        for flag in ('0', '1'):
+            with tempfile.TemporaryDirectory() as d, outbox.database(Path(d) / 'state') as db, \
+                    patch.dict(auto.os.environ, {'COMMONS_CAPTURE_TOKEN_TOTALS': flag}):
+                initialize(db)
+                auto.route(db, source, 'one', 'business')
+                self.assertEqual(auto.reconcile(db, source, turns), 51)
+                totals = [json.loads(r[0])['coverage'].get('total_tokens')
+                          for r in db.execute('SELECT payload FROM batches ORDER BY ordinal')]
+                self.assertEqual(totals, [None, 123 if flag == '1' else None])
+
+    def test_codex_context_boundaries_append_retry_and_routing(self):
+        source = auto.source_for(CONFIG, 'codex', 'session')
+        def row(kind, **payload):
+            return {'timestamp': WHEN, 'type': kind, 'payload': payload}
+        def message(body):
+            return row('response_item', type='message', role='user', content=[text(body)])
+        rows = [row('event_msg', type='task_started', turn_id='one'),
+                row('turn_context', turn_id='one'), message('first'),
+                row('turn_context', turn_id='two'), message('private'),
+                row('turn_context', turn_id='three'), message('final')]
+        with tempfile.TemporaryDirectory() as d:
+            with outbox.database(Path(d) / 'state') as db:
+                initialize(db)
+                for turn, domain in [('one','business'), ('two','personal'), ('three','business')]:
+                    auto.route(db, source, turn, domain)
+                def sync(snapshot):
+                    return auto.reconcile(db, source, auto.codex_turns(snapshot, source, START - 1))
+                self.assertEqual(sync(rows[:3]), 1)
+                self.assertEqual(sync(rows), 1)
+                self.assertEqual(sync(rows), 0)
+                payloads = [json.loads(r[0]) for r in db.execute('SELECT payload FROM batches ORDER BY ordinal')]
+                self.assertEqual([(i['turn_id'], i['body']) for b in payloads for i in b['items']],
+                                 [('one', 'first'), ('three', 'final')])
+
+    def test_codex_late_events_obey_owner_and_survive_restart(self):
+        source = auto.source_for(CONFIG, 'codex', 'session')
+        def row(kind, **payload):
+            return {'timestamp': WHEN, 'type': kind, 'payload': payload}
+        def nested(turn, cid):
+            return row('event_msg', type='item_completed', turn_id=turn,
+                       item={'type': 'CommandExecution', 'id': cid, 'command': [turn], 'exit_code': 0})
+        def response(turn, kind, **fields):
+            return row('response_item', type=kind, call_id='same',
+                       internal_chat_message_metadata_passthrough={'turn_id': turn}, **fields)
+        rows = [row('turn_context', turn_id='private'),
+                response('private', 'function_call', name='hidden', arguments='private'),
+                row('turn_context', turn_id='one'),
+                nested('one', 'same'), nested('one', 'same'),
+                row('turn_context', turn_id='two'),
+                response('two', 'function_call', name='visible', arguments='input'),
+                nested('private', 'late'), nested('unknown', 'unclassified'),
+                response('private', 'function_call_output', output='private'),
+                nested('one', 'late'), nested('two', 'other'),
+                row('turn_context', turn_id='private'),
+                response('two', 'function_call_output', output='done'),
+                response('two', 'function_call_output', output='done')]
+        self.assertEqual(auto.codex_turns(rows, source, START - 1)[-1]['id'], 'private')
+        conflict = response('private', 'function_call_output', turn_id='one', output='omit')
+        with self.assertRaisesRegex(ValueError, 'conflicting Codex turn'):
+            auto.codex_turns(rows + [conflict], source, START - 1)
+
+        def sync(db, snapshot):
+            return auto.reconcile(db, source, auto.codex_turns(snapshot, source, START - 1))
+        with tempfile.TemporaryDirectory() as d:
+            state = Path(d) / 'state'
+            with outbox.database(state) as db:
+                initialize(db)
+                for turn in ('one', 'two', 'private'):
+                    auto.route(db, source, turn, 'personal' if turn == 'private' else 'business')
+                self.assertEqual(sync(db, rows[:7]), 3)
+            with outbox.database(state) as db:
+                self.assertEqual(sync(db, rows), 5)
+                self.assertEqual(sync(db, rows), 0)
+                with self.assertRaisesRegex(ValueError, 'disappeared'):
+                    sync(db, [])
+                items = [i for r in db.execute('SELECT payload FROM batches ORDER BY ordinal')
+                         for i in json.loads(r[0])['items']]
+                self.assertEqual([i['turn_id'] for i in items], ['one']*2 + ['two'] + ['one']*2 + ['two']*3)
+                self.assertEqual([i['position'] for i in items], [3000,3001,6000,10000,10001,11000,11001,13000])
+                self.assertEqual(len({i['id'] for i in items}), 8)
+                self.assertEqual(items[-1]['body'], 'done')
+                self.assertNotIn('private', json.dumps(items))
+                rows.append(response('two', 'function_call_output', output='different'))
+                self.assertEqual(sync(db, rows), 1)
+                self.assertEqual(sync(db, rows), 0)
+                last = json.loads(db.execute('SELECT payload FROM batches ORDER BY ordinal DESC').fetchone()[0])
+                self.assertEqual(last['items'][0]['body'], 'different')
+                self.assertIn('pairing is ambiguous', str(last['coverage']['gaps']))
+
+    def test_codex_failed_head_and_five_successors_resume_without_requeue(self):
+        source = auto.source_for(CONFIG, 'codex', 'outage')
+        rows = [{'timestamp': WHEN, 'type': 'turn_context', 'payload': {'turn_id': 'one'}}] + [
+            {'timestamp': WHEN, 'type': 'response_item', 'payload': {
+                'type': 'message', 'role': 'assistant', 'content': [text(str(i))]}}
+            for i in range(251)]
+        turns = auto.codex_turns(rows, source, START - 1)
+        with tempfile.TemporaryDirectory() as d, receiver([]) as (url, observed):
+            state = Path(d) / 'state'
+            with outbox.database(state) as db:
+                initialize(db, url)
+                auto.route(db, source, 'one', 'business')
+                self.assertEqual(auto.reconcile(db, source, turns), 251)
+                with patch.object(outbox, 'build_opener') as opener:
+                    opener.return_value.open.side_effect = TimeoutError()
+                    for _ in range(outbox.MAX_ATTEMPTS):
+                        with patch.object(outbox.time, 'time', return_value=outbox.time.time() + 600 * (_ + 1)):
+                            status = outbox.flush(db, 'synthetic')
+                self.assertEqual((status['failed_sources'], status['queued_behind_failure']), (1, 5))
+                ids = [b['id'] for b in status['batches']]
+            with outbox.database(state) as db:
+                self.assertEqual(auto.reconcile(db, source, turns), 0)
+                self.assertEqual(outbox.flush(db, 'synthetic')['delivered'], 0)
+                outbox.retry(db, source, ids[0])
+                self.assertEqual(outbox.flush(db, 'synthetic')['delivered'], 6)
+                self.assertEqual(outbox.flush(db, 'synthetic')['delivered'], 0)
+                self.assertEqual([b['batch_id'] for b in observed], ids)
+                self.assertEqual([int(i['body']) for b in observed for i in b['items']], list(range(251)))
+
     def test_codex_visible_raw_pairing_and_internal_metadata(self):
         def row(kind, p): return {'timestamp': WHEN, 'type': kind, 'payload': p}
         rows = [row('event_msg', {'type': 'task_started', 'turn_id': 'turn1'}),

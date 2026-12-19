@@ -13,7 +13,9 @@ const descriptions: Record<string, string> = {
   connections: "Links explaining how two records relate to each other.",
   changes: "The history of changes made to records.",
   request_receipts: "Saved write results that prevent a retried request from being applied twice.",
-  traces: "Recorded agent runs associated with a thread.",
+  conversation_traces: "One row per active conversation, with its source and capture coverage.",
+  conversation_spans: "Messages, tool activity and logs in each conversation, ordered by position.",
+  traces: "Recorded executions, including those linked to a conversation.",
   trace_items: "The individual events recorded during an agent run.",
   chunks: "Searchable text and embeddings: one entry per object, multiple for long artifacts.",
 };
@@ -31,7 +33,7 @@ export function SchemaWorkspace({ id, refreshKey }: { id: string | null; refresh
   const selected = id || "objects";
   const columns = data.columns.filter(column => column.table === selected).sort((a, b) => a.position - b.position);
   return <section className="schema-review" aria-label="Installed schema">
-    <p className="schema-caption">Installed schema {data.schema_version} · {tables.length} tables</p>
+    <p className="schema-caption">Installed schema {data.schema_version} · {tables.length} tables and views</p>
     <div className="schema-layout">
       <nav className="schema-tables" aria-label="Schema tables">{tables.map(table => <a key={table} href={`/schema/${table}`} aria-current={table === selected ? "page" : undefined} onClick={event => interceptNavigation(event, `/schema/${table}`)}><span>{table}</span><small>{data.columns.filter(column => column.table === table).length}</small></a>)}</nav>
       <div className="schema-table-detail">

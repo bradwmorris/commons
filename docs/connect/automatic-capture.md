@@ -62,9 +62,31 @@ processes before the running agent saw it; `amp plugins list` alone was insuffic
 Fresh personal Orbs should load the approved personal plugin at startup. Verify this
 on the actual personal installation before claiming rollout complete.
 
+## Codex token totals
+
+Set `COMMONS_CAPTURE_TOKEN_TOTALS=1` on the scanner only after the receiving
+API accepts `coverage.total_tokens`. Older receivers reject unknown fields.
+The standard adapter reads the latest valid cumulative Codex token counter
+from a complete session file. Keep token_count events in the scanner input.
+The final batch carries the count, including zero. A later usage update can
+send a coverage-only batch without replaying messages. Local wrappers must
+allow these updates through their change detection and delivery steps.
+
+Use complete, non-forked session files only. When the adapter detects mixed
+routing, missing routes, disabled intervals or incomplete eligibility, it
+withholds the session total. The viewer shows a dash for unavailable usage.
+Capture does not estimate usage from stored text or populate old imports.
+
 ## Activation and scheduled reconciliation
 
-Use Python 3.11+ on macOS or Linux and the CLI for the provider you scan. Use absolute
+Use Python 3.11+ on macOS or Linux and the CLI for the provider you scan.
+Compressed Codex sessions (`.jsonl.zst`) require Python 3.14+ with
+`compression.zstd`. The 64 MiB limit applies before and after decoding.
+A mismatched session ID or missing turn ID stops reconciliation for that
+file without advancing its cursor. Both task starts and turn contexts
+establish turn boundaries. A new turn must have its own routing decision.
+
+Use absolute
 CLI paths in scheduler configuration. Keep `auto_capture.py` beside
 `commons_capture.py` and `commons_tool_links.py`. Install only a reviewed revision; upgrades preserve state.
 
@@ -113,7 +135,7 @@ Previously queued or delivered turns are left as they were.
    are excluded even if the agent routes them later. Forked Amp messages predating
    the fork are excluded too. Lost state is not permission to reconstruct history.
 5. On the capture host, run `python3 /absolute/install/auto_capture.py --state STATE scan --provider codex`.
-   Use `--provider amp` for Amp. Check **Threads** after a routed test turn.
+   Use `--provider amp` for Amp. Check **Traces** after a routed test turn.
    If the scan reports an error, check the configured CLI path, target credential
    and source availability. Schedule the same command on the host, for example
    with a user launch agent every 60 seconds. File locking serializes
@@ -121,7 +143,9 @@ Previously queued or delivered turns are left as they were.
    must be reachable. A failed lifecycle/discovery check pauses sends safely.
 6. Run `python3 /absolute/install/auto_capture.py --state STATE status` to see
    the queue, errors and associations. Inspect it
-   after installation, restart and outages. Existing outbox retry commands recover
+   after installation, restart and outages. Check `failed_sources` even when
+   the latest scan reports no errors. `queued_behind_failure` counts batches
+   waiting on an earlier failure in the same source. Existing outbox retry commands recover
    terminal failures after reconciliation, preserving their saved body and key.
 
 Run `python3 /absolute/install/auto_capture.py --state STATE disable` to stop

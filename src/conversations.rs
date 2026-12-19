@@ -35,6 +35,8 @@ struct Coverage {
     tools: String,
     attachments: String,
     history: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    total_tokens: Option<u64>,
     #[serde(default)]
     gaps: Vec<String>,
 }
@@ -128,6 +130,7 @@ pub struct Envelope {
     source: Source,
     batch_id: String,
     chat_id: Option<Uuid>,
+    expected_revision: Option<i64>,
     parent_chat_id: Option<Uuid>,
     title: String,
     on_behalf_of: Option<Uuid>,
@@ -204,6 +207,10 @@ pub async fn submit(
     }
     if !["complete", "partial", "failed", "empty"].contains(&input.coverage.status.as_str())
         || input.coverage.gaps.len() > 50
+        || input
+            .coverage
+            .total_tokens
+            .is_some_and(|n| n > 9_007_199_254_740_991)
     {
         return Err(invalid("Invalid coverage"));
     }
@@ -233,6 +240,12 @@ pub async fn submit(
         .execute(&mut *tx)
         .await?;
     let existing=sqlx::query_scalar::<_,Value>("SELECT to_jsonb(o) FROM objects o WHERE kind='thread' AND provenance->'capture'->>'provider'=$1 AND provenance->'capture'->>'namespace'=$2 AND provenance->'capture'->>'thread_id'=$3 FOR UPDATE").bind(&input.source.provider).bind(&input.source.namespace).bind(&input.source.thread_id).fetch_optional(&mut *tx).await?;
+    if input.expected_revision.is_some() && (existing.is_none() || input.chat_id.is_none()) {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "Expected an existing conversation",
+        ));
+    }
     let chat = if let Some(o) = existing {
         let oid = Uuid::parse_str(o["id"].as_str().unwrap()).unwrap();
         active(&mut tx, oid).await?;
@@ -276,6 +289,18 @@ pub async fn submit(
         .bind(chat)
         .fetch_one(&mut *tx)
         .await?;
+    if input
+        .expected_revision
+        .is_some_and(|expected| expected != rev)
+    {
+        return Err(fail(StatusCode::CONFLICT, "Conversation changed"));
+    }
+    let usage_only = input.history
+        && input.expected_revision.is_some()
+        && input.items.is_empty()
+        && input.attachments.is_empty()
+        && input.runs.is_empty()
+        && input.coverage.total_tokens.is_some();
     let telemetry_only = input.items.is_empty()
         && !input.runs.is_empty()
         && input.runs.iter().all(|r| r.kind == telemetry::KIND);
@@ -296,10 +321,23 @@ pub async fn submit(
         save_run(&mut tx, &a, chat, &run).await?;
         runs.push(run.id);
     }
-    if !telemetry_only {
-        sqlx::query("UPDATE objects SET provenance=jsonb_set(provenance,'{capture,coverage}',$2::jsonb) WHERE id=$1").bind(chat).bind(serde_json::to_value(input.coverage).unwrap()).execute(&mut *tx).await?;
+    if usage_only {
+        // Preserve the chronology and the original coverage evidence on historical imports.
+        let result = sqlx::query("UPDATE objects SET revision=revision+1, provenance=jsonb_set(provenance,'{capture,coverage,total_tokens}',$2::jsonb) WHERE id=$1 AND jsonb_typeof(provenance#>'{capture,coverage}')='object' AND metadata->>'archived_at' IS NULL AND COALESCE(provenance->>'historical_only','false') <> 'true'")
+            .bind(chat).bind(json!(input.coverage.total_tokens)).execute(&mut *tx).await?;
+        if result.rows_affected() != 1 {
+            return Err(fail(
+                StatusCode::CONFLICT,
+                "Historical coverage unavailable",
+            ));
+        }
+        audit(&mut tx, &a, chat, rev + 1, "token_usage_received").await?;
+    } else {
+        if !telemetry_only {
+            sqlx::query("UPDATE objects SET provenance=jsonb_set(provenance,'{capture,coverage}',$2::jsonb) WHERE id=$1").bind(chat).bind(serde_json::to_value(input.coverage).unwrap()).execute(&mut *tx).await?;
+        }
+        bump(&mut tx, &a, chat, rev, "capture_received").await?;
     }
-    bump(&mut tx, &a, chat, rev, "capture_received").await?;
     let result = json!({"chat_id":chat,"thread_id":chat,"revision":rev+1,"item_ids":items,"artifact_ids":artifacts,"run_ids":runs,"trace_ids":runs});
     sqlx::query("INSERT INTO request_receipts(namespace,owner_id,request_key,request_hash,result,credential_id,thread_id,actor_id) VALUES('capture',$1,$2,$3,$4,$5,$1,$6)").bind(chat).bind(input.batch_id).bind(hash).bind(&result).bind(a.credential).bind(a.id).execute(&mut *tx).await?;
     tx.commit().await?;
@@ -504,8 +542,12 @@ pub async fn list_chats(
     let l = q.limit()?;
     let mut tx = app.db.begin().await?;
     actor(&app, &headers, &mut tx, false).await?;
-    let total=sqlx::query_scalar::<_,i64>("SELECT count(*) FROM objects WHERE kind='thread' AND COALESCE(provenance->>'historical_only','false')<>'true' AND provenance->'capture'->>'deleted_at' IS NULL").fetch_one(&mut *tx).await?;
-    let mut rows=sqlx::query_scalar::<_,Value>("SELECT jsonb_build_object('id',o.id,'title',o.title,'provider',o.provenance->'capture'->>'provider','coverage',o.provenance->'capture'->'coverage','imported',o.provenance->'import' IS NOT NULL AND o.provenance->'import'<>'null','updated_at',o.metadata->'updated_at','participants',COALESCE((SELECT jsonb_agg(jsonb_build_object('user_object_id',u.id,'title',u.title,'user_kind',u.user_kind,'role','participant')) FROM users u WHERE u.id IN(SELECT speaker_id FROM trace_items WHERE thread_id=o.id)),'[]'::jsonb)) FROM objects o WHERE kind='thread' AND COALESCE(provenance->>'historical_only','false')<>'true' AND provenance->'capture'->>'deleted_at' IS NULL ORDER BY o.metadata->>'updated_at' DESC NULLS LAST,o.id LIMIT $1 OFFSET $2").bind(l).bind(q.offset).fetch_all(&mut *tx).await?;
+    let total = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM conversation_traces")
+        .fetch_one(&mut *tx)
+        .await?;
+    let mut rows = sqlx::query_scalar::<_, Value>(
+        "SELECT to_jsonb(c) FROM conversation_traces c ORDER BY updated_at DESC NULLS LAST,id LIMIT $1 OFFSET $2",
+    ).bind(l).bind(q.offset).fetch_all(&mut *tx).await?;
     for row in &mut rows {
         row["participants"] = json!(
             attribution::users(
@@ -563,11 +605,37 @@ pub async fn read_chat(
     if o["kind"] != "thread" {
         return Err(invalid("Not a Thread"));
     }
-    let total = sqlx::query_scalar::<_, i64>("SELECT count(*) FROM trace_items WHERE thread_id=$1")
-        .bind(id)
-        .fetch_one(&mut *tx)
-        .await?;
-    let mut rows=sqlx::query_scalar::<_,Value>("SELECT i.payload||jsonb_build_object('id',i.id,'kind',i.kind,'role',i.role,'speaker_id',i.speaker_id,'speaker_name',u.title,'source_created_at',i.source_created_at,'source_ingested_at',i.source_ingested_at,'received_at',i.received_at,'import_provenance',i.provenance->'import','attachments',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'title',a.title,'media_type',a.media_type,'capture_outcome',a.capture_outcome,'capture_reason',a.capture_reason,'stored',a.body IS NOT NULL OR a.bytes IS NOT NULL)) FROM artifacts a WHERE a.id::text IN(SELECT jsonb_array_elements_text(COALESCE(i.payload->'artifact_ids','[]'::jsonb)))),'[]'::jsonb),'correction',(SELECT c.payload FROM changes c WHERE c.kind='correction' AND c.target_id=i.id ORDER BY c.occurred_at DESC LIMIT 1)) FROM trace_items i LEFT JOIN users u ON u.id=i.speaker_id WHERE i.thread_id=$1 ORDER BY i.position,i.id LIMIT $2 OFFSET $3").bind(id).bind(l).bind(q.offset).fetch_all(&mut *tx).await?;
+    let total = sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM conversation_spans WHERE conversation_id=$1",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?;
+    // Resolve only unambiguous pairs within one turn, before page slicing.
+    // A reused call ID in another turn must never redirect a reader.
+    let mut rows=sqlx::query_scalar::<_, Value>(r#"
+    WITH ordered AS (
+        SELECT id, position, source_item_id, turn_id, execution_id, call_id, kind,
+               row_number() OVER (ORDER BY position,id)-1 AS ordinal
+        FROM conversation_spans WHERE conversation_id=$1
+    ), pairs AS (
+        SELECT turn_id, call_id, min(ordinal) AS request, max(ordinal) AS response
+        FROM ordered WHERE call_id <> '' AND kind IN ('tool_call','tool_result')
+        GROUP BY turn_id, call_id
+        HAVING count(*)=2 AND min(ordinal) FILTER (WHERE kind='tool_call')
+                              < max(ordinal) FILTER (WHERE kind='tool_result')
+    ), page AS (
+        SELECT * FROM ordered ORDER BY ordinal LIMIT $2 OFFSET $3
+    ), spans AS (
+        SELECT a.*, CASE WHEN b.id IS NOT NULL THEN
+            jsonb_build_object('id',b.id,'index',b.ordinal) END AS pair
+        FROM page a LEFT JOIN pairs p ON a.call_id=p.call_id AND a.turn_id IS NOT DISTINCT FROM p.turn_id
+            AND a.ordinal IN (p.request,p.response)
+        LEFT JOIN ordered b ON b.ordinal=CASE WHEN a.ordinal=p.request THEN p.response ELSE p.request END
+    )
+    SELECT i.payload||jsonb_build_object('position',s.position,'source_item_id',s.source_item_id,'turn_id',s.turn_id,'execution_id',s.execution_id,'paired_span',s.pair,'id',i.id,'kind',i.kind,'role',i.role,'speaker_id',i.speaker_id,'speaker_name',u.title,'source_created_at',i.source_created_at,'source_ingested_at',i.source_ingested_at,'received_at',i.received_at,'import_provenance',i.provenance->'import','attachments',COALESCE((SELECT jsonb_agg(jsonb_build_object('id',a.id,'title',a.title,'media_type',a.media_type,'capture_outcome',a.capture_outcome,'capture_reason',a.capture_reason,'stored',a.body IS NOT NULL OR a.bytes IS NOT NULL)) FROM artifacts a WHERE a.id::text IN(SELECT jsonb_array_elements_text(COALESCE(i.payload->'artifact_ids','[]'::jsonb)))),'[]'::jsonb),'correction',(SELECT c.payload FROM changes c WHERE c.kind='correction' AND c.target_id=i.id ORDER BY c.occurred_at DESC LIMIT 1))
+    FROM spans s JOIN trace_items i ON i.id=s.id LEFT JOIN users u ON u.id=i.speaker_id
+    ORDER BY s.ordinal"#).bind(id).bind(l).bind(q.offset).fetch_all(&mut *tx).await?;
     for row in &mut rows {
         row["participants"] = json!(
             attribution::users(

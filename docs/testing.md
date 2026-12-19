@@ -6,7 +6,7 @@ retrieval acceptance runs separately as described below.
 
 ## Commands shared by Orbs and CI
 
-Schema-13 `verify` uses disposable Docker Compose PostgreSQL 16.15/pgvector 0.8.1,
+Schema-14 `verify` uses disposable Docker Compose PostgreSQL 16.15/pgvector 0.8.1,
 separate migrator/application roles and the packaged application. It does not require
 native PostgreSQL. It runs the current atomic-schema HTTP/fault suites, real compact
 UI journeys, PostgreSQL/API restart readback, Rust tests, MCP and tool boundary tests.
@@ -15,7 +15,7 @@ A model-free verify run checks lexical behavior; real-model acceptance remains s
 `COMMONS_CHROMIUM_BINARY` may identify an installed Chromium executable; otherwise
 the pinned Playwright installation is required. All fixture volumes are deleted.
 
-For schema 13 verify, use a working Docker Engine/Compose daemon, Python 3, uv,
+For schema 14 verify, use a working Docker Engine/Compose daemon, Python 3, uv,
 the pinned Rust toolchain, Node/npm, and browser tooling. Verify runs the Rust,
 MCP and tool suites locally as well as the packaged API checks. Native PostgreSQL
 and its port 55432 are not prerequisites for this Compose lane. Source `check`

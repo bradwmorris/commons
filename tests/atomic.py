@@ -30,6 +30,26 @@ class AtomicAcceptance(unittest.TestCase):
     def create(self,kind='note',**overrides):
         op={'op':'create_object','local_ref':'new','kind':kind,'title':'Synthetic atomic record','description':'A synthetic note about the atomic schema migration.','body':'Supporting detail.','fields':{'intent':'idea','content_format':'markdown'}}
         op.update(overrides);code,r=self.c.apply([op]);self.assertEqual(code,200,r);return r['local_refs']['new']
+    def test_historical_token_update_preserves_order_and_coverage(self):
+        cid=str(uuid.uuid4())
+        coverage=dict(status='partial',messages='selected',tools='none',attachments='none',history='imported',gaps=['known gap'])
+        batch=dict(contract_version='commons.capture/1',source=dict(provider='Synthetic',namespace='usage',thread_id=cid),
+                   chat_id=cid,batch_id='original',title='Synthetic usage',coverage=coverage,
+                   items=[dict(id=str(uuid.uuid4()),source_item_id='one',position=1,kind='message',role='human',body='synthetic')])
+        self.assertEqual(self.c.call('capture',batch)[0],200)
+        before=self.c.call('threads/'+cid)[1]
+        batch.update(items=[],history=True,expected_revision=before['object']['revision'],batch_id='usage',
+                     coverage=dict(coverage,total_tokens=0,messages='must not replace original'))
+        self.assertEqual(self.c.call('capture',dict(batch,coverage=dict(coverage,total_tokens=2**53)))[0],422)
+        code,result=self.c.call('capture',batch)
+        self.assertEqual(code,200,result)
+        self.assertEqual(self.c.call('capture',batch),(200,result))
+        self.assertEqual(self.c.call('capture',dict(batch,batch_id='stale'))[0],409)
+        after=self.c.call('threads/'+cid)[1]
+        self.assertEqual(after['thread']['coverage'],dict(coverage,total_tokens=0))
+        self.assertEqual(after['items'],before['items'])
+        self.assertEqual(after['object']['metadata']['updated_at'],before['object']['metadata']['updated_at'])
+
     def test_inbox_completion_scope_revisions_and_replay(self):
         marker = 'Inboxfixture' + uuid.uuid4().hex
         oid = self.create(title=marker)
@@ -93,6 +113,28 @@ class AtomicAcceptance(unittest.TestCase):
         obj = self.c.call('objects/' + oid)[1]['object']
         self.assertEqual(obj['review_state'], 'processed')
         self.assertEqual(obj['fields']['status'], 'todo')
+
+    def test_span_pairs_are_scoped_to_turn_and_ambiguous_pairs_are_absent(self):
+        thread = str(uuid.uuid4())
+        def span(index, turn, kind):
+            return dict(id=str(uuid.uuid4()), source_item_id=str(index), position=index*1000,
+                        kind=kind, role='agent' if kind=='tool_call' else 'tool',
+                        tool_call_id='reused', turn_id=turn, body='fixture')
+        items = [span(0,'a','tool_call'),span(1,'b','tool_call'),span(2,'b','tool_result'),
+                 span(3,'a','tool_result'),span(4,'b','tool_result')]
+        payload = dict(contract_version='commons.capture/1',
+            source=dict(provider='Synthetic',namespace='pairs',thread_id=thread),
+            chat_id=thread,batch_id='first',title='Synthetic pairs',items=items,runs=[],
+            coverage=dict(status='partial',messages='visible',tools='visible',
+                          attachments='none',history='current',gaps=[]))
+        code, receipt = self.c.call('capture',payload)
+        self.assertEqual(code,200,receipt)
+        for index, peer in enumerate([3,None,None,0,None]):
+            code, data = self.c.call(f'threads/{thread}?offset={index}&limit=1')
+            self.assertEqual(code,200,data)
+            row = data['items'][0]
+            self.assertEqual(row['position'],index*1000)
+            self.assertEqual(row['paired_span'],None if peer is None else dict(id=items[peer]['id'],index=peer))
 
     def test_captured_thread_keeps_completed_review_on_later_batches(self):
         thread = str(uuid.uuid4())
@@ -224,16 +266,27 @@ class AtomicAcceptance(unittest.TestCase):
             _,r=self.c.call('retrieve?q='+query+'&scope=threads&object_id='+cid);self.assertEqual(r['primary_count'],count,r)
             if query=='Toolonlyneedle':
                 read=r['context']['objects'][0]['match']['read'];_,window=self.c.call('threads/'+cid+'/text?'+__import__('urllib.parse',fromlist=['urlencode']).urlencode({k:v for k,v in read.items() if k not in ['resource','id']}));self.assertEqual(window['text'],'Toolonlyneedle')
+        path='spans?q=NEEDLE&object_id='+cid+'&limit=1'
+        code,first=self.c.call(path)
+        self.assertEqual(code,200,first)
+        self.assertEqual(first['next_offset'],1)
+        self.assertIn('Replacementonlyneedle',first['spans'][0]['excerpt'])
+        _,second=self.c.call(path+'&offset=1')
+        self.assertIsNone(second['next_offset'])
+        self.assertEqual(second['spans'][0]['read']['offset'],2)
+        self.assertEqual(second['spans'][0]['kind'],'tool_result')
+        self.assertEqual(self.c.call('spans?q=Messageonlyneedle&object_id='+cid)[1]['spans'],[])
         _,v=self.c.call('threads/'+cid)
         self.assertEqual(self.c.apply([dict(op='delete_object',object_id=cid,expected_revision=v['object']['revision'],acknowledge_owned_content_deletion=True)])[0],422)
         self.assertEqual(self.c.call('threads/'+cid+'/delete',dict(expected_revision=v['object']['revision'],acknowledge_managed_copy_deletion=True))[0],200)
         _,r=self.c.call('retrieve?q=Toolonlyneedle&scope=all&object_id='+cid);self.assertEqual(r['primary_count'],0)
+        self.assertEqual(self.c.call(path)[1]['spans'],[])
         self.assertEqual(self.c.call('capture',payload)[0],410)
 
     def test_schema_and_user_separation(self):
         code,s=self.c.call('schema');self.assertEqual(code,200,s)
-        tables={c['table'] for c in s['columns']};self.assertEqual(tables,{'objects','users','credentials','artifacts','changes','connections','request_receipts','traces','trace_items','chunks'})
-        self.assertEqual(s['schema_version'], 13)
+        tables={c['table'] for c in s['columns']};self.assertEqual(tables,{'objects','users','credentials','artifacts','changes','connections','request_receipts','traces','trace_items','chunks','conversation_traces','conversation_spans'})
+        self.assertEqual(s['schema_version'], 14)
         self.assertEqual(len([c for c in s['columns'] if c['table']=='objects']),10)
         _,u=self.c.call('users');self.assertTrue(u['users']);self.assertNotIn('password_hash',json.dumps(u));self.assertNotIn('avatar_image',json.dumps(u))
         uid=u['users'][0]['id'];self.assertEqual(self.c.call('users/'+uid)[0],200);self.assertEqual(self.c.call('objects/'+uid)[0],404)

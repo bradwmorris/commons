@@ -169,12 +169,7 @@ button:disabled { cursor: not-allowed; }
 .thread-collection-toolbar { display: flex; align-items: center; gap: 12px; min-height: 30px; }
 .thread-collection-toolbar .collection-count { margin-left: auto; }
 .thread-list-view > .inline-editor-actions { padding: 12px 24px; }
-.collection-toolbar:has(.thread-collection-toolbar) #workspace-toolbar-slot { min-width: 0; flex-shrink: 1; }
-
-.thread-participants { flex-wrap: wrap; gap: 2px; max-width: 168px; padding: 4px 0; }
-.thread-participants a { display: inline-flex; pointer-events: auto; border-radius: 50%; }
-.thread-participants a:focus-visible { outline: 2px solid var(--appearance-accent); outline-offset: 1px; }
-.thread-list-view .record-main { flex-wrap: wrap; }
+.collection-toolbar:has(.thread-collection-toolbar) #workspace-toolbar-slot { min-width: 0; flex: 1; }
 
 .overlay-inventory { padding: 0 20px 24px; }
 .overlay-inventory .list-view-head { padding-inline: 0; }

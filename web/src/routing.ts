@@ -1,16 +1,17 @@
 // Navigation behavior adapted from Centaur Context 91b31f4 (MIT).
 export const sections = {
-  objects: "Objects", inbox: "Inbox", connections: "Connections", tasks: "Tasks", users: "Users",
+  threads: "Traces", objects: "Objects", inbox: "Inbox", connections: "Connections", tasks: "Tasks", users: "Users",
   entities: "Entities", notes: "Notes", publishing: "Publishing", access: "Access",
   sources: "Sources", themes: "Themes", events: "Events",
-  threads: "Threads", traces: "Traces", schema: "Schema", inventory: "Inventory",
+  traces: "Executions", schema: "Schema", inventory: "Inventory",
 } as const;
 export const publishingCalendarUrl = import.meta.env.VITE_PUBLISHING_CALENDAR_URL?.trim() ?? "";
 export type Section = keyof typeof sections;
 export const kindSections: Record<string, Section> = { task: "tasks", entity: "entities", note: "notes", source: "sources", theme: "themes", event: "events", thread: "threads" };
 export function parseRoute(overlayInventory = false) {
-  const [rawSegment = "objects", id, child, artifact] = window.location.pathname.split("/").filter(Boolean);
-  const segment = ({ memories: "notes", chats: "threads", runs: "traces" } as Record<string,string>)[rawSegment] ?? rawSegment;
+  const [rawSegment = "traces", id, child, artifact] = window.location.pathname.split("/").filter(Boolean);
+  // Keep execution deep links and older conversation URLs valid.
+  const segment = rawSegment === "traces" && !id ? "threads" : ({ memories: "notes", chats: "threads", runs: "traces" } as Record<string,string>)[rawSegment] ?? rawSegment;
   if (segment === "inventory" && !overlayInventory) {
     return { section: "objects" as const, id: null, artifactId: null, view: null };
   }

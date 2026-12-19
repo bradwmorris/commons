@@ -93,9 +93,13 @@ class OutboxTests(unittest.TestCase):
                 with patch.object(capture.time, "time", return_value=capture.time.time() + 600):
                     second = capture.flush(db, "synthetic-token")
                 self.assertEqual(second["batches"][0]["state"], "failed")
+                self.assertEqual(first["failed_sources"], 0)
+                self.assertEqual(second["failed_sources"], 1)
+                self.assertEqual(second["queued_behind_failure"], 1)
                 self.assertEqual(len(observed), 2)
                 self.assertEqual(capture.flush(db, "replacement-token")["delivered"], 0)
                 capture.retry(db, SOURCE, "batch-a")
+                self.assertEqual(capture.status(db)["queued_behind_failure"], 0)
                 self.assertEqual(capture.flush(db, "replacement-token")["delivered"], 2)
                 self.assertEqual([x["batch_id"] for x in observed],
                                  ["batch-a", "batch-a", "batch-a", "batch-b"])

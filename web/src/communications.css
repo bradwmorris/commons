@@ -1,13 +1,3 @@
-.communication-nav {
-  display: flex; flex-wrap: wrap; gap: 0 22px; padding: 0 22px; border-bottom: 1px solid var(--border);
-}
-.communication-nav a {
-  padding: 13px 0; color: var(--text-muted); font-size: 13px; text-decoration: none;
-  border-bottom: 2px solid transparent;
-}
-.communication-nav a[aria-current], .communication-nav a:hover {
-  color: var(--appearance-accent); border-color: currentColor;
-}
 .communication-controls { padding: 16px 22px; border-bottom: 1px solid var(--border); font-size: 13px; }
 .communication-controls select {
   padding: 8px; background: var(--panel-raised); color: inherit; border: 1px solid var(--border); border-radius: 6px;
@@ -31,8 +21,6 @@
 .message-contacts summary { cursor: pointer; }
 .conversation-item[aria-current="location"] { border-left: 2px solid var(--appearance-accent, currentColor); padding-left: 12px; }
 @media (max-width: 650px) {
-  .communication-nav { padding: 0 12px; }
-  .communication-nav a { padding: 8px 0; }
   .communication-entry time { width: 100%; }
   .communication-controls.thread-search-form label:first-child { flex: 1 1 100%; }
 }

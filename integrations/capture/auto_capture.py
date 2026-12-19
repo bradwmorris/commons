@@ -223,7 +223,21 @@ def codex_rows(path):
     if path.is_symlink() or path.stat().st_size > MAX_SOURCE:
         raise ValueError('unsupported or oversized Codex source')
     # Incomplete final writes are retried, never interpreted as complete events.
-    raw = path.read_bytes()
+    if path.suffix == '.zst':
+        try:
+            from compression import zstd
+        except ImportError:
+            raise ValueError('compressed Codex sessions require Python 3.14 or later') from None
+        try:
+            with zstd.open(path, 'rb') as stream:
+                raw = stream.read(MAX_SOURCE + 1)
+        except (EOFError, zstd.ZstdError):
+            raise ValueError('incomplete compressed Codex session; cursor unchanged') from None
+    else:
+        with path.open('rb') as stream:
+            raw = stream.read(MAX_SOURCE + 1)
+    if len(raw) > MAX_SOURCE:
+        raise ValueError('oversized decoded Codex source; cursor unchanged')
     lines = raw.splitlines(keepends=True)
     rows = []
     for line in lines:
@@ -237,34 +251,88 @@ def codex_rows(path):
 
 
 def codex_turns(rows, source, cutoff):
+    for row in rows:
+        if row.get('type') == 'session_meta' and row.get('payload', {}).get('id') != source['thread_id']:
+            raise ValueError('Codex session identity mismatch; cursor unchanged')
     turns, current, calls = {}, None, {}
     observed_models = []
-    raw_calls = {r.get('payload', {}).get('call_id') for r in rows
-                 if r.get('type') == 'response_item' and r.get('payload', {}).get('type') in ('function_call', 'custom_tool_call')}
+    usage = None
+    complete_session = True
+    raw_calls, completed, owners = set(), {}, {}
+    outputs = {}
+    routed_rows = []
     for index, row in enumerate(rows):
         p = row.get('payload', {})
         ty = p.get('type')
+        if row.get('type') == 'session_meta' and p.get('forked_from_id'):
+            complete_session = False
         if row.get('type') == 'turn_context' and isinstance(p.get('model'), str):
             observed_models.append((index, {'id':p['model'], 'provider':p.get('model_provider')}))
-        if row.get('type') == 'event_msg' and ty == 'task_started':
-            current = str(p['turn_id'])
-            turns.setdefault(current, {'id': current, 'started': timestamp(row['timestamp']), 'items': [], 'gaps': []})
-        if row.get('type') == 'turn_context' and current is None:
-            current = str(p['turn_id'])
-            turns.setdefault(current, {'id': current, 'started': timestamp(row['timestamp']), 'items': [], 'gaps': []})
-        if not current or turns[current]['started'] < cutoff :
+        # Some clients emit only turn_context on later turns. Never let
+        # their content inherit the preceding turn's routing decision.
+        if row.get('type') == 'turn_context' or (row.get('type') == 'event_msg' and ty == 'task_started'):
+            current = p.get('turn_id')
+            if not isinstance(current, str) or not current.strip():
+                raise ValueError('missing Codex turn identity; cursor unchanged')
+            # The route command uses the last turn. A resumed context
+            # selects that turn again without resetting its activation time.
+            if current in turns:
+                turns[current] = turns.pop(current)
+            else:
+                turns[current] = {'id': current, 'started': timestamp(row['timestamp']), 'items': [], 'gaps': []}
+        # A background completion can arrive during a different turn. An
+        # explicit unknown owner never inherits the active turn's consent.
+        if row.get('type') == 'event_msg':
+            owner = p.get('turn_id', current)
+        elif row.get('type') == 'response_item':
+            metadata = p.get('internal_chat_message_metadata_passthrough') or {}
+            owner = metadata.get('turn_id', p.get('turn_id', current))
+            if 'turn_id' in p and p['turn_id'] != owner:
+                raise ValueError('conflicting Codex turn identity; cursor unchanged')
+        else:
             continue
+        if row['type'] == 'event_msg' and ty == 'token_count':
+            # Codex repeats cumulative snapshots; summing them double-counts usage.
+            info = p.get('info')
+            totals = info.get('total_token_usage') if isinstance(info, dict) else None
+            count = totals.get('total_tokens') if isinstance(totals, dict) else None
+            if owner not in turns:
+                complete_session = False
+            elif type(count) is int and 0 <= count <= 9007199254740991:
+                usage = (owner, count)
+            continue
+        if row['type'] == 'response_item' and owner not in turns:
+            complete_session = False
+        if p.get('channel') == 'analysis' or owner not in turns or turns[owner]['started'] < cutoff:
+            continue
+        routed_rows.append((index, owner, row))
+        if row['type'] == 'response_item' and ty in ('function_call', 'custom_tool_call'):
+            raw_calls.add((owner, p.get('call_id') or p.get('id')))
+
+    for index, current, row in routed_rows:
         t = turns[current]
+        p = row.get('payload', {})
+        ty = p.get('type')
         if row.get('type') == 'event_msg' and ty == 'item_completed':
             event = p.get('item', {})
             call_id = event.get('id')
             tool = event.get('type')
-            if call_id and call_id not in raw_calls and tool in ('CommandExecution', 'McpToolCall', 'WebSearch', 'FileChange', 'DynamicToolCall'):
+            if call_id and (current, call_id) not in raw_calls and tool in ('CommandExecution', 'McpToolCall', 'WebSearch', 'FileChange', 'DynamicToolCall'):
+                pair = (current, call_id)
+                if pair in completed:
+                    if completed[pair] != event:
+                        t['gaps'].append('Conflicting repeated tool completion omitted.')
+                    continue
+                completed[pair] = event
+                # Keep existing IDs for first occurrences across retries.
+                prefix = 'event-' + call_id
+                if owners.setdefault(call_id, current) != current:
+                    prefix = 'event-' + digest(pair)
                 args = {k: event[k] for k in ('command', 'cwd', 'server', 'tool', 'arguments', 'action', 'query', 'changes', 'input') if k in event}
                 result = {k: event[k] for k in ('stdout', 'stderr', 'aggregated_output', 'exit_code', 'result', 'error', 'status', 'output') if k in event}
-                t['items'].append(item(source, 'event-' + call_id + '-call', current, index * 1000, 'tool_call', 'agent', args,
+                t['items'].append(item(source, prefix + '-call', current, index * 1000, 'tool_call', 'agent', args,
                                        p.get('started_at_ms') or row.get('timestamp'), tool, call_id))
-                t['items'].append(item(source, 'event-' + call_id + '-result', current, index * 1000 + 1, 'tool_result', 'tool', result or '[Result unavailable]',
+                t['items'].append(item(source, prefix + '-result', current, index * 1000 + 1, 'tool_result', 'tool', result or '[Result unavailable]',
                                        p.get('completed_at_ms') or row.get('timestamp'), tool, call_id, event.get('status')))
             continue
         if row.get('type') != 'response_item':
@@ -272,10 +340,8 @@ def codex_turns(rows, source, cutoff):
         when = row.get('timestamp')
         sid = 'row-' + str(index)
         if ty == 'message' and p.get('role') in ('user', 'assistant'):
-            if p.get('channel') == 'analysis':
-                continue
             for bindex, block in enumerate(p.get('content', [])):
-                kinds = p.get('internal_chat_message_metadata_passthrough', {}).get('content_item_kinds', [])
+                kinds = (p.get('internal_chat_message_metadata_passthrough') or {}).get('content_item_kinds', [])
                 if bindex < len(kinds) and kinds[bindex] not in ('unknown', 'text', 'user_message', 'user.text', 'user.image', 'user.audio'):
                     continue
                 body = visible_text(block)
@@ -289,7 +355,12 @@ def codex_turns(rows, source, cutoff):
         elif ty in ('function_call', 'custom_tool_call'):
             call = p.get('call_id') or p.get('id')
             name = p.get('name', 'unknown')
-            calls[call] = (name, current)
+            pair = (current, call)
+            if call and pair in calls:
+                t['gaps'].append('Repeated tool call ID omitted within a turn.')
+                continue
+            if call:
+                calls[pair] = name
             body = p.get('arguments') if ty == 'function_call' else p.get('input')
             t['items'].append(item(source, sid, current, index * 1000, 'tool_call', 'agent',
                                    body if body is not None else '[Arguments unavailable]', when, name, call))
@@ -304,13 +375,28 @@ def codex_turns(rows, source, cutoff):
                                        'codex_app.create_thread', None))
                 t['gaps'].append('The desktop delegated task brief has no local matching tool call.')
                 continue
-            if not call or call not in calls or calls[call][1] != current:
+            pair = (current, call)
+            if not call or pair not in calls:
                 t['gaps'].append('A tool result has no matching call in the available turn; omitted.')
                 continue
+            # A wrapper may emit several distinct outputs (e.g. progress
+            # followed by a final result). Never discard one by call ID alone.
+            output = p.get('output', '[Result unavailable]')
+            fingerprint = digest([p.get('id'), output])
+            prior = outputs.setdefault(pair, set())
+            if fingerprint in prior:
+                continue
+            if prior:
+                t['gaps'].append('Multiple outputs share a tool call ID; pairing is ambiguous.')
+            prior.add(fingerprint)
             t['items'].append(item(source, sid, current, index * 1000, 'tool_result', 'tool',
-                                   p.get('output', '[Result unavailable]'), when, calls[call][0], call))
+                                   output, when, calls[pair], call))
         elif ty not in ('reasoning', 'message'):
             t['gaps'].append('An unsupported source item was omitted.')
+    if complete_session and usage is not None:
+        turns[usage[0]]['total_tokens'] = usage[1]
+    for pair in calls.keys() - outputs.keys():
+        turns[pair[0]]['gaps'].append('A tool call has no result in the available turn.')
     for turn in turns.values():
         for entry in turn['items']:
             if entry['role'] == 'agent':
@@ -418,16 +504,33 @@ def reconcile(db, source, turns, secrets=(), *, max_batches=None):
     if existing and (existing['deleted'] or not existing['enabled']):
         return 0
     accepted, gaps = [], list(BASE_GAPS)
+    # Never expose a session-wide total for a subset of its turns. A new
+    # activation window may have missed activity even within a resumed turn.
+    report_usage = (source['provider'] == 'codex' and os.getenv('COMMONS_CAPTURE_TOKEN_TOTALS') == '1'
+                    and db.execute('SELECT count(*) FROM auto_windows').fetchone()[0] == 1)
+    total_tokens = None
     for turn in turns:
         if turn['started'] < cutoff or not eligible(db, turn['started']):
+            report_usage = False
             continue
         if turn.get('route'):
             route(db, source, turn['id'], turn['route'])
         decision = db.execute('SELECT domain FROM auto_routes WHERE source=? AND turn=?', (key, turn['id'])).fetchone()
         if not decision or decision['domain'] != 'business':
+            report_usage = False
             continue
-        accepted.extend(i for i in turn['items'] if i['source_created_at'] and eligible(db, timestamp(i['source_created_at'])))
+        if 'total_tokens' in turn:
+            total_tokens = turn['total_tokens']
+        for entry in turn['items']:
+            if entry['source_created_at'] and eligible(db, timestamp(entry['source_created_at'])):
+                accepted.append(entry)
+            else:
+                report_usage = False
         gaps.extend(turn['gaps'])
+    if source['provider'] == 'codex':
+        accepted.sort(key=lambda entry: entry['position'])
+        if not accepted and existing and existing['cursor'] and json.loads(existing['cursor'])['seen']:
+            raise ValueError('previously captured source items disappeared; reconcile before continuing')
     if not accepted:
         return 0
     if not existing:
@@ -478,6 +581,11 @@ def reconcile(db, source, turns, secrets=(), *, max_batches=None):
                 'attachments': 'Original binaries/audio unavailable; placeholders retained where supplied.',
                 'history': 'From activation only. Personal, mixed and unclassified turns excluded.',
                 'gaps': sorted(set(gaps))[:50]}
+    if report_usage and total_tokens is not None:
+        # A rolled-over file can omit earlier personal or unclassified turns.
+        routed = {row[0] for row in db.execute('SELECT turn FROM auto_routes WHERE source=?', (key,))}
+        if routed == {turn['id'] for turn in turns}:
+            coverage['total_tokens'] = total_tokens
     count, batches_queued = 0, 0
     # Small batches bound outage memory while allowing large source histories.
     while (pending or cursor['coverage'] != digest(coverage)) and (max_batches is None or batches_queued < max_batches):
@@ -498,12 +606,16 @@ def reconcile(db, source, turns, secrets=(), *, max_batches=None):
                     run = commons_tool_links.trace_for(call, entry, link_config)
                     if run:
                         runs.append(run)
+        # Do not publish the final total before all corresponding spans arrive.
+        batch_coverage = dict(coverage)
+        if pending:
+            batch_coverage.pop('total_tokens', None)
         envelope = {'contract_version': outbox.CONTRACT, 'source': source,
-                    'batch_id': digest([batch_items, coverage, runs] if runs else [batch_items, coverage]),
+                    'batch_id': digest([batch_items, batch_coverage, runs] if runs else [batch_items, batch_coverage]),
                     'title': config['domain_label'] + ' — ' + source['provider'] + ' conversation',
-                    'history': False, 'coverage': coverage, 'items': batch_items, 'attachments': [], 'runs': runs,
+                    'history': False, 'coverage': batch_coverage, 'items': batch_items, 'attachments': [], 'runs': runs,
                     **({'on_behalf_of':config['on_behalf_of']} if config.get('on_behalf_of') else {})}
-        next_cursor = {'seen': {**cursor['seen'], **{x['source_item_id']: h for x, h in chunk}}, 'coverage': digest(coverage)}
+        next_cursor = {'seen': {**cursor['seen'], **{x['source_item_id']: h for x, h in chunk}}, 'coverage': digest(batch_coverage)}
         outbox.enqueue(db, envelope, outbox.canonical(next_cursor))
         cursor = next_cursor
         count += len(chunk)

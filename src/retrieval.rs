@@ -1198,6 +1198,72 @@ mod tests {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct SpanSearch {
+    q: String,
+    object_id: Option<Uuid>,
+    limit: Option<i64>,
+    #[serde(default)]
+    offset: i64,
+}
+
+/// Search individual current conversation items, even when the model is offline.
+/// Page before computing the reader offset so only returned hits need a count.
+pub async fn search_spans(
+    State(app): State<App>,
+    h: HeaderMap,
+    Query(q): Query<SpanSearch>,
+) -> Result<Json<Value>> {
+    let limit = q.limit.unwrap_or(5);
+    if q.q.trim().is_empty()
+        || q.q.len() > 500
+        || !(1..=10).contains(&limit)
+        || !(0..=1_000_000).contains(&q.offset)
+    {
+        return Err(invalid(
+            "Expected a literal query up to 500 bytes, limit 1–10 and offset 0–1000000",
+        ));
+    }
+    let mut tx = app.db.begin().await?;
+    actor(&app, &h, &mut tx, false).await?;
+    let sql = format!(
+        r#"
+    WITH matches AS MATERIALIZED (
+      SELECT o.id AS conversation_id,o.revision,o.title,s.id,s.position,s.body,
+        strpos(lower(s.body),lower($1)) AS hit
+      FROM ({ELIGIBLE}) o CROSS JOIN LATERAL ({THREAD_ITEM_BODIES}) s
+      WHERE o.kind='thread' AND ($2::uuid IS NULL OR o.id=$2)
+        AND strpos(lower(s.body),lower($1))>0
+      ORDER BY o.id,s.position,s.id LIMIT $3 OFFSET $4
+    )
+    SELECT jsonb_build_object('conversation_id',m.conversation_id,'title',m.title,
+      'revision',m.revision,'span_id',m.id,'kind',i.kind,'role',i.role,
+      'tool',left(i.payload->>'tool_name',100),'status',i.payload->>'status',
+      'excerpt',substring(m.body FROM greatest(1,m.hit-80) FOR 320),
+      'read',jsonb_build_object('resource','thread','id',m.conversation_id,'limit',1,'offset',p.ordinal),
+      'path','/threads/'||m.conversation_id::text||'?offset='||((p.ordinal/50)*50)::text||'#message-'||m.id::text)
+    FROM matches m JOIN trace_items i ON i.id=m.id
+    CROSS JOIN LATERAL (
+      SELECT count(*) AS ordinal FROM trace_items j
+      WHERE j.thread_id=m.conversation_id AND (j.position,j.id)<(m.position,m.id)
+    ) p ORDER BY m.conversation_id,m.position,m.id"#
+    );
+    let mut spans = sqlx::query_scalar::<_, Value>(&sql)
+        .bind(q.q)
+        .bind(q.object_id)
+        .bind(limit + 1)
+        .bind(q.offset)
+        .fetch_all(&mut *tx)
+        .await?;
+    let next = (spans.len() > limit as usize).then_some(q.offset + limit);
+    spans.truncate(limit as usize);
+    Ok(Json(
+        json!({"spans":spans,"next_offset":next,"mode":"literal",
+        "coverage":"Current visible conversation bodies only. Native execution telemetry is excluded."}),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ThreadWindow {
     expected_revision: i64,
     #[serde(default)]
