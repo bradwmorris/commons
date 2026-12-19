@@ -72,7 +72,7 @@ export function ResearchDetails({ detail, editable, onSaved, onDirty }: { detail
   </section>;
 }
 
-function ExcerptSource({ object }: { object: RecordObject }) {
+export function ExcerptSource({ object, simple }: { object: RecordObject; simple?: boolean }) {
   const [artifact, setArtifact] = useState<Artifact | null>(null);
   const [error, setError] = useState("");
   useEffect(() => {
@@ -84,8 +84,8 @@ function ExcerptSource({ object }: { object: RecordObject }) {
   if (!artifact) return <p className="muted" role={error ? "alert" : "status"}>{error ? `Excerpt source unavailable: ${error}` : "Loading excerpt source…"}</p>;
   const path = `${artifactPath(artifact.object_id, artifact.id)}?excerpt=${encodeURIComponent(object.id)}`;
   const locator = object.fields.source_locator;
-  return <div className="excerpt-reference"><a href={path} onClick={event => interceptNavigation(event, path)}>Read original excerpt evidence · {artifactTitle(artifact)}</a>
-    <p className="muted">{artifact.capture_outcome} capture · {artifact.body === null ? "Original bytes unavailable; no highlight shown." : locator && typeof locator === "object" && !Array.isArray(locator) && locator.kind === "text_offset" ? "Unicode text offsets; the reader highlights only an exact matching excerpt." : "This locator has no supported highlight. Original evidence remains readable."}</p>
+  return <div className="excerpt-reference"><a href={path} onClick={event => interceptNavigation(event, path)}>{simple ? "Read source passage" : "Read original excerpt evidence"} · {artifactTitle(artifact)}</a>
+    {!simple && <p className="muted">{artifact.capture_outcome} capture · {artifact.body === null ? "Original bytes unavailable; no highlight shown." : locator && typeof locator === "object" && !Array.isArray(locator) && locator.kind === "text_offset" ? "Unicode text offsets; the reader highlights only an exact matching excerpt." : "This locator has no supported highlight. Original evidence remains readable."}</p>}
   </div>;
 }
 

@@ -94,7 +94,7 @@ class ToolTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(CommonsError) as caught:
             await write.execute({"idempotency_key": "intent", "operations": [{"op": "create_object", "local_ref": "note", "kind": "note",
                 "title": "A decision", "description": "A note recording a decision.", "fields": {"intent": "decision"}}]}, c)
-        self.assertIn('accepted: "idea", "excerpt", "fact", "insight", "question"', caught.exception.message)
+        self.assertIn('accepted: "idea", "excerpt", "fact", "insight", "question", "original"', caught.exception.message)
         with self.assertRaises(CommonsError) as caught:
             await search.execute({"query": "test", "limit": 20}, c)
         self.assertIn("maximum=10", caught.exception.message)

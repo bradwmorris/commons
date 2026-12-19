@@ -15,6 +15,7 @@ import { projectPresentation } from "./taskProject";
 import { groupListByDateField } from "./taskDateGroups";
 import { beyondTaskDueLimit, compareBacklog, taskDeadline, taskDueLimit } from "./taskScheduling";
 import { ObjectReview } from "./ObjectReview";
+import { NoteType, NoteTypeDetails, NoteTypeIcon, NoteSourceFields, emptyPassage, findSourcePassage, noteTypes, type NoteIntent } from "./NoteType";
 import { RecordList } from "./RecordList";
 import { TaskBoard } from "./TaskBoard";
 import { ConnectionGraphWorkspace, FocusedObjectGraph } from "./ConnectionGraph";
@@ -118,7 +119,10 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
   const inbox = section === "inbox";
   const canChooseKind = section === "objects" || inbox;
   const newKind = writableKinds.includes(kind as WritableKind) ? kind as WritableKind : "note";
-  const scope = JSON.stringify([section, query, sort]);
+  const [noteFilter, setNoteFilter] = useState<NoteIntent | "">("");
+  const showNoteFilter = section === "notes" && !!identity.atomic_notes;
+  const activeNoteFilter = showNoteFilter ? noteFilter : "";
+  const scope = JSON.stringify([section, query, sort, activeNoteFilter]);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 820px)");
     const resize = () => { setNarrow(media.matches); setCollapsed(media.matches); };
@@ -146,15 +150,16 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
     const timer = window.setTimeout(async () => {
       try {
         if (collection && section !== "users") {
-          // Task grouping/project counts require complete data until the API supports
+          // Task grouping and note filters require complete data until the API supports
           // those aggregate filters. Other collections load one page at a time.
-          const page = section === "tasks"
+          const page = section === "tasks" || activeNoteFilter
             ? { objects: await api.objects(query, kind, sort === "due_date" ? "recent" : sort, false, controller.signal), total: 0, next_offset: null }
             : await api.objectPage(query, kind, sort === "due_date" ? "recent" : sort, false, 0, controller.signal, inbox ? "inbox" : undefined);
           if (!active) return;
-          setObjects(page.objects); setParticipants([]); setLoadedScope(scope);
-          setCollectionTotal(page.total); setNextPage(page.next_offset); setLoading(false);
-          const related = await api.participants(page.objects.map(object => object.id), controller.signal);
+          const matches = activeNoteFilter ? page.objects.filter(object => object.fields.intent === activeNoteFilter) : page.objects;
+          setObjects(matches); setParticipants([]); setLoadedScope(scope);
+          setCollectionTotal(activeNoteFilter ? matches.length : page.total); setNextPage(page.next_offset); setLoading(false);
+          const related = await api.participants(matches.map(object => object.id), controller.signal);
           if (active) setParticipants(related);
         }
         if (active) setRefreshState(current => current === "refreshing" ? "done" : current);
@@ -162,7 +167,7 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
       finally { if (active) setLoading(false); }
     }, 150);
     return () => { active = false; controller.abort(); window.clearTimeout(timer); };
-  }, [collection, section, inbox, query, kind, sort, refreshKey, scope]);
+  }, [collection, section, inbox, query, kind, sort, refreshKey, scope, activeNoteFilter]);
   useEffect(() => { if (refreshState !== "done") return; const timer = window.setTimeout(() => setRefreshState("idle"), 1400); return () => clearTimeout(timer); }, [refreshState]);
   useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 30_000); return () => clearInterval(timer); }, []);
   const displayUsers = useMemo(() => [...new Map([...historicalUsers, ...users].map(user => [user.id, user])).values()], [historicalUsers, users]);
@@ -238,20 +243,25 @@ function Workspace({ branding, identity, automaticEntry, onLogout }: { branding:
       }}>{value === "list" ? "List" : "Board"}</button>)}</div>}
       {collection && <><label className="search" title="Lexical title and description search; bodies are read explicitly"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25" /><path d="m10.25 10.25 3 3" /></svg><input aria-label={`Search ${sections[section].toLowerCase()}`} aria-describedby="search-scope" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search…" /></label><span id="search-scope" className="sr-only">Lexical metadata: titles and descriptions only. Artifact bodies are read explicitly.</span>
         {section === "tasks" && <label className="project-filter"><span className="sr-only">Filter task projects</span><select aria-label="Filter task projects" value={project} onChange={event => setProject(event.target.value)}><option value="">All projects</option>{projects.map(value => <option key={value} value={value}>{projectPresentation(value === "_none" ? null : value).label}</option>)}</select></label>}
+        {showNoteFilter && <div className="note-filter" role="group" aria-label="Filter notes by type">
+          <button type="button" aria-pressed={!noteFilter} onClick={() => setNoteFilter("")}>All</button>
+          {noteTypes.map(option => <button type="button" key={option.value} aria-label={option.label} title={option.label}
+            aria-pressed={noteFilter === option.value} onClick={() => setNoteFilter(option.value)}><NoteTypeIcon intent={option.value} /></button>)}
+        </div>}
         {!board && <label className="sort-control"><span className="sr-only">Sort {sections[section]}</span><select aria-label={`Sort ${sections[section]}`} value={sort} onChange={event => setSort(event.target.value as typeof sort)}><option value="recent">Recent</option><option value="connected">Connected</option>{section === "tasks" && <option value="due_date">Due date</option>}</select></label>}
         {section === "tasks" && <button className={`completed-toggle${showDone ? " active" : ""}`} aria-pressed={showDone} aria-label={showDone ? "Hide completed" : "Show completed"} onClick={() => setShowDone(value => !value)}>✓</button>}<span className="collection-count" aria-label={`${count} records`}>{count}</span></>}
       <button className="refresh-button" disabled={refreshState === "refreshing"} onClick={() => { setRefreshState("refreshing"); setRefreshKey(value => value + 1); }} aria-label="Refresh current view"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.2 5.5A5.5 5.5 0 1 0 13 11" /><path d="M13.2 2.5v3.2H10" /></svg><span>{refreshState === "refreshing" ? "Refreshing…" : refreshState === "done" ? "Updated" : refreshState === "error" ? "Retry refresh" : "Refresh"}</span></button>
       {collection && writable && section !== "users" && <button className="collection-new" onClick={() => setCreateOpen(true)} aria-label={`New ${canChooseKind ? "object" : newKind}`}><span aria-hidden="true">＋</span> New</button>}
     </header>
     {(error || unavailableView) && <div className="error-banner"><div>{unavailableView && <span role="status">This view is unavailable. Showing the list. </span>}{error && <span role="alert">{error}</span>}</div>{error && <button aria-label="Dismiss error" onClick={() => setError("")}>×</button>}</div>}
-    <div className="workspace">{section === "inventory" ? <OverlayInventory refreshKey={refreshKey} /> : section === "publishing" ? <iframe className="publishing-frame" title="Publishing calendar" src={`${publishingCalendarUrl}/#embed`} /> : section === "schema" ? <SchemaWorkspace id={id} refreshKey={refreshKey} /> : section === "users" ? id ? <UserDetail id={id} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : <UserList users={displayUsers} query={query} sort={sort} /> : section === "threads" || section === "traces" ? <ConversationWorkspace title={loadedTitle.id === id ? loadedTitle.title : "Trace"} section={section} id={id} identity={identity} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : section === "access" ? <Access identity={identity} users={users} refreshKey={refreshKey} onUsersChanged={() => setRefreshKey(value => value + 1)} /> : section === "connections" ? id ? <ConnectionDetail id={id} refreshKey={refreshKey} visuals={visuals} onLoaded={setLoadedTitle} /> : <ConnectionGraphWorkspace refreshKey={refreshKey} /> : id ? <section className="detail-page" key={`${id}:${artifactId}`}><ObjectDetail id={id} artifactId={artifactId} readingPositions={readingPositions.current} onLoaded={setLoadedTitle} writable={writable} users={users} displayUsers={displayUsers} visuals={visuals} refreshKey={refreshKey} scheduleTimezone={scheduleTimezone} /></section> : board ? <TaskBoard objects={scheduled} backlogEnabled={backlog !== null} visuals={visuals} loading={loading || loadedScope !== scope && !error} loadError={error} writable={writable} showDone={showDone} now={now} changeStatus={changeTaskStatus} reload={() => setRefreshKey(value => value + 1)}>{backlog && <RecordList objects={[]} groups={[]} backlog={backlog} visuals={visuals} section="tasks" now={now} loading={loading} error={error} query={query} backlogOnly />}</TaskBoard> : <RecordList objects={scheduled} backlog={backlog} groups={groups} visuals={visuals} section={section} now={now} loading={loading || loadedScope !== scope && !error} error={error} query={query}>{nextPage !== null && loadedScope === scope && <div className="collection-pagination"><span>{items.length} of {collectionTotal} records loaded</span><button className="secondary" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more records"}</button></div>}</RecordList>}</div></section>
+    <div className="workspace">{section === "inventory" ? <OverlayInventory refreshKey={refreshKey} /> : section === "publishing" ? <iframe className="publishing-frame" title="Publishing calendar" src={`${publishingCalendarUrl}/#embed`} /> : section === "schema" ? <SchemaWorkspace id={id} refreshKey={refreshKey} /> : section === "users" ? id ? <UserDetail id={id} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : <UserList users={displayUsers} query={query} sort={sort} /> : section === "threads" || section === "traces" ? <ConversationWorkspace title={loadedTitle.id === id ? loadedTitle.title : "Trace"} section={section} id={id} identity={identity} refreshKey={refreshKey} onLoaded={setLoadedTitle} /> : section === "access" ? <Access identity={identity} users={users} refreshKey={refreshKey} onUsersChanged={() => setRefreshKey(value => value + 1)} /> : section === "connections" ? id ? <ConnectionDetail id={id} refreshKey={refreshKey} visuals={visuals} onLoaded={setLoadedTitle} /> : <ConnectionGraphWorkspace refreshKey={refreshKey} /> : id ? <section className="detail-page" key={`${id}:${artifactId}`}><ObjectDetail atomicNotes={!!identity.atomic_notes} id={id} artifactId={artifactId} readingPositions={readingPositions.current} onLoaded={setLoadedTitle} writable={writable} users={users} displayUsers={displayUsers} visuals={visuals} refreshKey={refreshKey} scheduleTimezone={scheduleTimezone} /></section> : board ? <TaskBoard objects={scheduled} backlogEnabled={backlog !== null} visuals={visuals} loading={loading || loadedScope !== scope && !error} loadError={error} writable={writable} showDone={showDone} now={now} changeStatus={changeTaskStatus} reload={() => setRefreshKey(value => value + 1)}>{backlog && <RecordList objects={[]} groups={[]} backlog={backlog} visuals={visuals} section="tasks" now={now} loading={loading} error={error} query={query} backlogOnly />}</TaskBoard> : <RecordList atomicNotes={identity.atomic_notes} objects={scheduled} backlog={backlog} groups={groups} visuals={visuals} section={section} now={now} loading={loading || loadedScope !== scope && !error} error={error} query={query}>{nextPage !== null && loadedScope === scope && <div className="collection-pagination"><span>{items.length} of {collectionTotal} records loaded</span><button className="secondary" disabled={loadingMore} onClick={() => void loadMore()}>{loadingMore ? "Loading…" : "Load more records"}</button></div>}</RecordList>}</div></section>
     {createOpen && <NewObject initialKind={newKind} chooseKind={canChooseKind} users={users} identity={identity} onCancel={() => setCreateOpen(false)} onCreated={objectId => { setCreateOpen(false); navigate(objectPath(objectId)); }} />}
   </main>;
 }
 
 function NavButton({ section, active, compact, onClick }: { section: Section; active: boolean; compact: boolean; onClick: () => void }) { return <button className={active ? "nav-button active" : "nav-button"} aria-label={sections[section]} aria-current={active ? "page" : undefined} title={compact ? sections[section] : undefined} onClick={onClick}><span aria-hidden="true">{icons[section]}</span>{!compact && sections[section]}</button>; }
 
-function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, displayUsers: users, visuals, refreshKey, scheduleTimezone }: { id: string; artifactId: string | null; readingPositions: Map<string, ReadingPosition>; onLoaded: (value: { id: string; title: string }) => void; writable: boolean; users: User[]; displayUsers: User[]; visuals: ReadonlyMap<string, ObjectVisual>; refreshKey: number; scheduleTimezone?: string }) {
+function ObjectDetail({ atomicNotes, id, artifactId, readingPositions, onLoaded, writable, displayUsers: users, visuals, refreshKey, scheduleTimezone }: { atomicNotes: boolean; id: string; artifactId: string | null; readingPositions: Map<string, ReadingPosition>; onLoaded: (value: { id: string; title: string }) => void; writable: boolean; users: User[]; displayUsers: User[]; visuals: ReadonlyMap<string, ObjectVisual>; refreshKey: number; scheduleTimezone?: string }) {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [participants, setParticipants] = useState<Participant[]>([]);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -351,7 +361,7 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
   const changeField = async (key: string, value: string | boolean) => { try { await save({ fields: { [key]: value } }); } catch (cause) { setError(message(cause)); } };
   if (artifactId) return <div className="record-page artifact-page"><div className="record-primary">
     <a className="reader-parent" href={objectPath(id)} onClick={event => interceptNavigation(event, objectPath(id))}>← {object.title}</a>
-    <Artifacts object={object} artifacts={detail.artifacts} artifactId={artifactId} editable={editable} onSaved={load} onDirty={value => markDirty("artifact", value)} />
+    <Artifacts atomicNotes={atomicNotes} object={object} artifacts={detail.artifacts} artifactId={artifactId} editable={editable} onSaved={load} onDirty={value => markDirty("artifact", value)} />
   </div></div>;
   return <div ref={page} className={`record-page${isTask ? " task-detail" : ""}`}><div className="record-primary"><div className="detail-form">
     {editor("title", `${label} title`, "detail-title-editor", false, true)}
@@ -376,14 +386,14 @@ function ObjectDetail({ id, artifactId, readingPositions, onLoaded, writable, di
       <button className="secondary" disabled={scheduling}>{taskIsBacklog ? "Schedule task" : "Save due date"}</button>
       {!taskIsBacklog && <button type="button" className="secondary" disabled={scheduling} onClick={() => void saveSchedule({ status: "backlog", due_at: null, blocked_reason: null })}>Move to Backlog</button>}
       <label>Priority<select aria-label="Task priority" disabled={scheduling} value={text(object.fields.priority)} onChange={event => void saveSchedule({ priority: event.target.value })}>{["low", "medium", "high"].map(value => <option key={value} value={value}>{titleCase(value)}</option>)}</select></label>
-    </form>}</section> : researchKinds.includes(object.kind) ? <ResearchDetails detail={detail} editable={editable} onSaved={load} onDirty={value => markDirty("research", value)} /> : null}
+    </form>}</section> : atomicNotes && object.kind === "note" ? <NoteTypeDetails object={object} /> : researchKinds.includes(object.kind) ? <ResearchDetails detail={detail} editable={editable} onSaved={load} onDirty={value => markDirty("research", value)} /> : null}
     {editor("description", `${label} description`, "detail-body-editor", true)}
     {!isTask && <Section title="Body">{editor("body", "Body", "note-content-editor", true)}</Section>}
     {isTask && <><Section title="Brief">{editor("body", "Task body", "detail-body-editor task-brief-editor", true)}</Section><details className="task-metadata detail-disclosure"><summary>More details</summary><div className="properties-grid">
       <Property label="Object ID"><ObjectId id={id} label={false} navigate /></Property><Property label="Type"><ObjectTypeBadge kind="task" /></Property><Property label="Agent suitability"><label className="check"><input type="checkbox" checked={!!object.fields.agent_suitable} disabled={!editable} onChange={event => void changeField("agent_suitable", event.target.checked)} />Suitable for an external agent</label></Property><Property label="Created by"><Actor id={object.metadata.created_by} users={users} /></Property><Property label="Completed">{text(object.fields.completed_at) || "Not complete"}</Property><Property label="Blocked reason">{text(object.fields.blocked_reason) || "None"}</Property>
       <Property label="GitHub issue" className="task-issue-property"><TaskIssueLink url={text(object.fields.github_issue_url)} showLabel />{editable && <InlineEditor label="GitHub issue URL" value={text(object.fields.github_issue_url)} placeholder="Not linked" onDirtyChange={value => markDirty("issue", value)} onSave={async value => { const issue = value.trim(); if (issue && !issueRegex.test(issue)) throw new Error("Enter a canonical GitHub Issue URL or leave it empty."); return text((await save({ fields: { github_issue_url: issue || null } })).fields.github_issue_url); }} onReload={() => reloadField("issue")} />}</Property><Property label="Revision">{object.revision}</Property><Property label="Updated">{relative(object.metadata.updated_at ?? "")}</Property></div></details><TaskReadiness task={taskOf(object)} /></>}
     </div>{error && <p className="form-error" role="alert">{error}</p>}
-    {detail.artifacts.length > 0 && <Section title="Artifacts"><Artifacts object={object} artifacts={detail.artifacts} editable={editable} onSaved={load} onDirty={value => markDirty("artifact", value)} /></Section>}
+    {detail.artifacts.length > 0 && <Section title="Artifacts"><Artifacts atomicNotes={atomicNotes} object={object} artifacts={detail.artifacts} editable={editable} onSaved={load} onDirty={value => markDirty("artifact", value)} /></Section>}
     {editable && <button className="secondary" onClick={() => { if (dirty.current.size) { setError("Finish editing before deleting this Object."); return; } setDeleteOpen(true); }}>Delete Object</button>}
     {deleteOpen && <CreateModal title="Delete Object" onClose={() => { if (!deleting) setDeleteOpen(false); }}><div className="create-form">
       <p>Delete “{object.title}”, its owned Artifacts and stored content history? The ID and deletion audit remain. Connected independent records survive. External copies and historical backups may remain.</p>
@@ -440,6 +450,9 @@ function ConnectionDetail({ id, refreshKey, visuals, onLoaded }: { id: string; r
 
 function NewObject({ initialKind, chooseKind, users, identity, onCancel, onCreated }: { initialKind: WritableKind; chooseKind: boolean; users: User[]; identity: Identity; onCancel: () => void; onCreated: (id: string) => void }) {
   const [kind, setKind] = useState(initialKind); const [error, setError] = useState(""); const [busy, setBusy] = useState(false);
+  const atomicNote = kind === "note" && !!identity.atomic_notes;
+  const [passage, setPassage] = useState(emptyPassage);
+  const [intent, setIntent] = useState<NoteIntent>();
   const [research, setResearch] = useState(() => initialResearch(initialKind));
   const [backlog, setBacklog] = useState(false);
   const pending = useRef<{ signature: string; key: string } | null>(null);
@@ -450,23 +463,32 @@ function NewObject({ initialKind, chooseKind, users, identity, onCancel, onCreat
       if (kind === "task" && String(data.get("github_issue_url")).trim()) fields.github_issue_url = String(data.get("github_issue_url")).trim();
 
       if (["source", "theme", "event"].includes(kind)) { for (const key of Object.keys(fields)) delete fields[key]; Object.assign(fields, research); }
-      const operations = [{ op: "create_object", local_ref: "new", kind, title: String(data.get("title")), description: String(data.get("description")), body: String(data.get("body") || ""), fields }];
+      const body = String(data.get("body") || "");
+      if (atomicNote) {
+        if (!intent) throw new Error("Choose Idea or Excerpt.");
+        fields.intent = intent;
+        fields.content_format = "markdown";
+        if (intent === "excerpt") Object.assign(fields, await findSourcePassage(passage, body));
+      }
+      const operations = [{ op: "create_object", local_ref: "new", kind, title: String(data.get("title")), description: String(data.get("description")), body, fields }];
       const signature = JSON.stringify(operations);
       if (pending.current?.signature !== signature) pending.current = { signature, key: crypto.randomUUID() };
       const result = await api.apply(operations, pending.current.key); onCreated(result.local_refs.new);
     } catch (cause) { setError(message(cause)); } finally { setBusy(false); }
   };
-  return <CreateModal title={`New ${kind}`} onClose={onCancel}><form className={`create-form ${kind === "task" ? "task-create-form" : "typed-create-form"}`} onSubmit={submit}>
+  return <CreateModal title={`New ${kind}`} onClose={onCancel}><form className={`create-form ${kind === "task" ? "task-create-form" : atomicNote ? "typed-create-form simple-note-create-form" : "typed-create-form"}`} onSubmit={submit}>
     <input className="create-title" name="title" required maxLength={200} autoFocus placeholder={`${titleCase(kind)} title`} aria-label="Title" />
-    <textarea className="create-body" name="description" rows={5} maxLength={600} required placeholder="State plainly what this record is and what it concerns." aria-label="Description" />
+    <textarea className="create-body" name="description" rows={atomicNote ? 2 : 5} maxLength={600} required placeholder="State plainly what this record is and what it concerns." aria-label="Description" />
     {kind === "task" && <div className="task-fields"><label>Assigned to<select name="owner_object_id" required defaultValue={identity.id}>{users.map(user => <option key={user.id} value={user.id}>{user.title}</option>)}</select></label><label>Project<input name="project" maxLength={64} pattern="[A-Za-z][A-Za-z0-9-]{0,63}" placeholder="Project name (optional)" /></label>{identity.task_schedule_timezone && <label>Scheduling<select value={backlog ? "backlog" : "scheduled"} onChange={event => { setBacklog(event.target.value === "backlog"); setError(""); }}><option value="scheduled">Due within one month</option><option value="backlog">Backlog</option></select></label>}{!backlog && <label>Due date &amp; time (required; local time)<input name="due_at" type="datetime-local" required /></label>}<label>Work kind<select name="work_kind"><option value="general">general</option><option value="code">code</option></select></label><label>Priority<select name="priority" defaultValue="medium">{["low", "medium", "high"].map(priority => <option key={priority}>{priority}</option>)}</select></label><label>GitHub Issue (optional)<input name="github_issue_url" type="url" pattern={issuePattern} placeholder="https://github.com/owner/repo/issues/1" /></label><label>Brief (required before doing)<textarea name="body" placeholder="Outcome, acceptance, next action, and any inputs or blockers" /></label></div>}
     {["source", "theme", "event"].includes(kind) && <ResearchInputs kind={kind} fields={research} change={setResearch} />}
     {kind === "entity" && <Field label="Kind"><input name="entity_kind" placeholder="organization" /></Field>}
-    {kind === "note" && <div className="task-fields"><label>Intent<select name="intent"><option>idea</option><option>fact</option></select></label><label>Format<select name="content_format"><option value="markdown">Markdown</option><option value="plain_text">Plain text</option></select></label></div>}
+    {atomicNote && <NoteType value={intent} required onChange={setIntent} disabled={busy} />}
+    {!atomicNote && kind === "note" && <div className="task-fields"><label>Intent<select name="intent"><option>idea</option><option>fact</option></select></label><label>Format<select name="content_format"><option value="markdown">Markdown</option><option value="plain_text">Plain text</option></select></label></div>}
     {error && <p className="form-error" role="alert">{error}</p>}
-    {kind !== "task" && <Field label="Body"><textarea name="body" placeholder="Short supporting detail (optional)" /></Field>}
+    {kind !== "task" && <Field label="Body"><textarea name="body" required={atomicNote} placeholder={atomicNote ? undefined : "Short supporting detail (optional)"} /></Field>}
+    {atomicNote && intent === "excerpt" && <NoteSourceFields draft={passage} change={setPassage} />}
     <p className="muted">Title + description + body: maximum 500 tokens. Long content belongs in an Artifact.</p>
-    <div className="create-footer">{chooseKind ? <Field label="Type"><select value={kind} onChange={event => { setKind(event.target.value as WritableKind); setResearch(initialResearch(event.target.value)); setError(""); }}>{writableKinds.map(kind => <option key={kind}>{kind}</option>)}</select></Field> : <span className="property-chip">{titleCase(kind)}</span>}{kind === "task" && <label className="property-chip"><input type="checkbox" name="agent_suitable" />Agent suitable</label>}<div className="create-actions"><button type="button" className="ghost" onClick={onCancel}>Cancel</button><button className="primary" disabled={busy || (kind === "task" && !users.length)}>{busy ? "Creating…" : `Create ${kind}`}</button></div></div>
+    <div className="create-footer">{chooseKind ? <Field label="Type"><select value={kind} onChange={event => { setKind(event.target.value as WritableKind); setResearch(initialResearch(event.target.value)); setPassage(emptyPassage); setIntent(undefined); setError(""); }}>{writableKinds.map(kind => <option key={kind}>{kind}</option>)}</select></Field> : <span className="property-chip">{titleCase(kind)}</span>}{kind === "task" && <label className="property-chip"><input type="checkbox" name="agent_suitable" />Agent suitable</label>}<div className="create-actions"><button type="button" className="ghost" onClick={onCancel}>Cancel</button><button className="primary" disabled={busy || (kind === "task" && !users.length)}>{busy ? "Creating…" : `Create ${kind}`}</button></div></div>
   </form></CreateModal>;
 }
 

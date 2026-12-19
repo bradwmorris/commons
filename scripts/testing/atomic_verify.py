@@ -126,6 +126,13 @@ def verify(args):
             command(['node', 'tests/e2e/task-scheduling-check.mjs'], env)
             report['checks'].append('configured Task scheduling horizon and collapsed Backlog browser flow')
 
+            state['note_fixtures'] = runpy.run_path(str(ROOT / 'tests/atomic_notes_fixture.py'))['seed'](client)
+            state_path.write_text(json.dumps(state))
+            values['COMMONS_ATOMIC_NOTES'] = 'true'
+            compose('up', '-d', '--no-deps', '--force-recreate', '--wait', 'app')
+            command(['node', 'tests/e2e/atomic-notes-check.mjs'], env)
+            report['checks'].append('atomic Note types, filtering, legacy edits and source passage navigation')
+
             command(['cargo', 'test', '--locked'])
             command(['uv', 'run', '--locked', 'python', '-B', '-m', 'unittest', 'discover', '-s', 'integrations/mcp/tests', '-v'])
             command(['uv', 'run', '--locked', 'python', '-B', '-m', 'unittest', 'discover', '-s', 'tools/tests', '-v'])

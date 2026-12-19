@@ -1,3 +1,4 @@
+import { NoteTypeBadge } from "./NoteType";
 import type { ReactNode } from "react";
 // Collection presentation adapted from Context 91b31f4 (MIT); see ../CONTEXT-LICENSE.
 import { DescriptionSnippet } from "./DescriptionSnippet";
@@ -8,8 +9,8 @@ import { formatTaskDueDate, type TaskDateGroup } from "./taskDateGroups";
 import { endpointPath, interceptNavigation, sections, type Section } from "./routing";
 import type { ObjectVisual, RecordObject } from "./types";
 
-export function RecordList({ objects, groups, visuals, section, now, loading, error, query, children, backlog = null, backlogOnly = false }: {
-  objects: readonly RecordObject[]; groups: TaskDateGroup[] | null;
+export function RecordList({ atomicNotes, objects, groups, visuals, section, now, loading, error, query, children, backlog = null, backlogOnly = false }: {
+  atomicNotes?: boolean; objects: readonly RecordObject[]; groups: TaskDateGroup[] | null;
   visuals: ReadonlyMap<string, ObjectVisual>; section: Section; now: Date;
   loading: boolean; error: string; query: string; children?: ReactNode; backlog?: readonly RecordObject[] | null; backlogOnly?: boolean;
 }) {
@@ -20,7 +21,7 @@ export function RecordList({ objects, groups, visuals, section, now, loading, er
     const path = endpointPath(object);
     return <div className={section === "tasks" && task ? "record task-list-record" : "record"} key={object.id}>
       <a className="record-open" href={path} onClick={event => interceptNavigation(event, path)} aria-label={`Open ${object.title}`} />
-      <span className="record-kind">{section === "tasks" && task ? <TaskProject task={task} /> : <ObjectTypeBadge kind={object.kind} compact />}</span>
+      <span className="record-kind">{section === "tasks" && task ? <TaskProject task={task} /> : atomicNotes && object.kind === "note" ? <NoteTypeBadge value={object.fields.intent} fallback={<ObjectTypeBadge kind="note" compact />} /> : <ObjectTypeBadge kind={object.kind} compact />}</span>
       <span className="record-id"><ObjectId id={object.id} rowPill /></span>
       <span className="record-main"><span className="record-title"><strong>{object.title}</strong>{task && <TaskStatusBadge status={task.status} />}</span><span className="record-source" />
         <span className="record-users">{task ? <>{section !== "tasks" && <TaskProject task={task} />}<TaskAttribution task={task} visuals={visuals} /><TaskIssueLink url={task.github_issue_url} /><TaskReadiness task={task} /></> : <AttributionStack users={visuals.get(object.id)?.users ?? (visuals.get(object.metadata.created_by ?? "")?.users ?? []).map(user => ({ ...user, role: "created by" }))} />}</span>

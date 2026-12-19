@@ -44,6 +44,7 @@ struct App {
     protected_demo_user: Option<Uuid>,
     local_user: Option<Uuid>,
     installation_name: String,
+    atomic_notes: bool,
     task_schedule_timezone: Option<chrono_tz::Tz>,
     theme: String,
     appearance_css: String,
@@ -66,6 +67,9 @@ async fn me(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
     if let Some(timezone) = app.task_schedule_timezone {
         identity["task_schedule_timezone"] = json!(timezone.name());
     }
+    if app.atomic_notes {
+        identity["atomic_notes"] = json!(true);
+    }
     Ok(Json(identity))
 }
 async fn contract(State(app): State<App>, headers: HeaderMap) -> Result<Json<Value>> {
@@ -74,6 +78,12 @@ async fn contract(State(app): State<App>, headers: HeaderMap) -> Result<Json<Val
     Ok(Json(
         json!({"contract_version":"commons/0.1","schema_version":installation::schema_version(),"identity":{"user_id":a.id,"credential_id":a.credential,"role":a.role,"write_kinds":a.kinds},
  "writable_kinds":["task","note","entity","source","theme","event"],"object_kinds":["task","note","entity","source","theme","event","thread"],
+ "note_rules":app.atomic_notes.then(|| json!({
+     "create_required":["intent","body"], "labels":{"original":"Idea","excerpt":"Excerpt"},
+     "original":"One original thought. Do not attach excerpt evidence.",
+     "excerpt":"Credit the source and supply source_artifact_id and source_locator. Text offsets locate the original passage, even when the Note body includes commentary.",
+     "legacy":"Preserve existing classifications unless explicitly reclassified."
+ })),
  "object_fields":atomic::KINDS.iter().map(|kind|((*kind).to_owned(),atomic::field_names(kind))).collect::<std::collections::BTreeMap<_,_>>(),
  "users":"GET /api/users","read":"GET /api/objects/{id}","search":"GET /api/objects","retrieve":"GET /api/retrieve","orientation":"GET /api/orientation",
  "review":{"states":["inbox","processed"],"new_object_state":"inbox","collection_filter":"GET /api/objects?review_state=inbox","complete_operation":"complete_review"},
@@ -387,6 +397,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         protected_demo_user,
         local_user,
         installation_name,
+        atomic_notes: env::var("COMMONS_ATOMIC_NOTES")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .map(|s| s.parse::<bool>())
+            .transpose()?
+            .unwrap_or(false),
         task_schedule_timezone: env::var("COMMONS_TASK_SCHEDULE_TIMEZONE")
             .ok()
             .filter(|value| !value.is_empty())
